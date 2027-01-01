@@ -128,7 +128,7 @@ Platform-owner panel, password protected (separate Supabase session, so it never
 - **Payment reminders** carrying our UPI ID (`8859985492@fam`) — one-click WhatsApp / copy, logged per shop
 - **90-day data safety**: an expired shop's data is kept 90 days, then deleted automatically (a sweep runs on every admin page load, plus a manual *Purge now*)
 
-New shops created from *Create my shop* start **empty** (no demo data) and get their **first month free automatically**. The demo shop (`owner@kalamkosh.in`) keeps its sample data and stays active.
+New shops created from *Create my shop* start **empty** (no demo data) and get **1 month automatically**. The demo shop (`owner@kalamkosh.in`) keeps its sample data and stays active.
 
 ## 💳 UPI payments (suppliers & staff)
 
