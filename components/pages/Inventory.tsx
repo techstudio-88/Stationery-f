@@ -1,0 +1,786 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownCircle,
+  ArrowUpCircle,
+  Boxes,
+  History,
+  Layers,
+  Package,
+  Pencil,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  Input,
+  Modal,
+  PageHeader,
+  Select,
+  Spinner,
+  Tabs,
+  cn,
+} from '../ui';
+import { useApp } from '../../lib/app-context';
+import { useI18n } from '../../lib/i18n';
+import {
+  adjustStock,
+  deleteCategory,
+  deleteProduct,
+  listCategories,
+  listMovements,
+  listProducts,
+  listSuppliers,
+  saveCategory,
+  saveProduct,
+} from '../../lib/db';
+import { fmtDateTime, inr, num } from '../../lib/format';
+import type { Category, Product, StockMovement, Supplier } from '../../lib/types';
+
+const UNITS = ['pcs', 'dozens', 'box', 'pack', 'set', 'ream', 'roll', 'kg'] as const;
+const COLORS = ['#6366f1', '#2563eb', '#06b6d4', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#8b5cf6', '#64748b'];
+
+type TabId = 'products' | 'categories' | 'movements';
+
+interface ProductForm {
+  id: string;
+  name: string;
+  name_hi: string;
+  name_hinglish: string;
+  sku: string;
+  barcode: string;
+  category_id: string;
+  supplier_id: string;
+  unit: string;
+  purchase_price: string;
+  sale_price: string;
+  mrp: string;
+  gst_percent: string;
+  stock: string;
+  min_stock: string;
+  is_active: boolean;
+}
+
+const emptyProduct: ProductForm = {
+  id: '',
+  name: '',
+  name_hi: '',
+  name_hinglish: '',
+  sku: '',
+  barcode: '',
+  category_id: '',
+  supplier_id: '',
+  unit: 'pcs',
+  purchase_price: '',
+  sale_price: '',
+  mrp: '',
+  gst_percent: '0',
+  stock: '0',
+  min_stock: '5',
+  is_active: true,
+};
+
+interface CategoryForm {
+  id: string;
+  name: string;
+  name_hi: string;
+  name_hinglish: string;
+  color: string;
+}
+
+const emptyCategory: CategoryForm = { id: '', name: '', name_hi: '', name_hinglish: '', color: '#6366f1' };
+
+export default function Inventory() {
+  const { t, tp, lang } = useI18n();
+  const { shop, can, toast } = useApp();
+
+  const [tab, setTab] = useState<TabId>('products');
+  const [loading, setLoading] = useState(true);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [movements, setMovements] = useState<StockMovement[]>([]);
+
+  const [search, setSearch] = useState('');
+  const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>('all');
+  const [showInactive, setShowInactive] = useState(false);
+
+  const [productModal, setProductModal] = useState(false);
+  const [pForm, setPForm] = useState<ProductForm>(emptyProduct);
+  const [saving, setSaving] = useState(false);
+
+  const [adjustFor, setAdjustFor] = useState<Product | null>(null);
+  const [adjType, setAdjType] = useState<'in' | 'out' | 'set'>('in');
+  const [adjQty, setAdjQty] = useState('1');
+  const [adjNote, setAdjNote] = useState('');
+
+  const [catModal, setCatModal] = useState(false);
+  const [cForm, setCForm] = useState<CategoryForm>(emptyCategory);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [p, c, s] = await Promise.all([listProducts(shop.id), listCategories(shop.id), listSuppliers(shop.id)]);
+      setProducts(p);
+      setCategories(c);
+      setSuppliers(s);
+      if (tab === 'movements') setMovements(await listMovements(shop.id, 150));
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [shop.id, tab, toast]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return products.filter((p) => {
+      if (!showInactive && !p.is_active) return false;
+      if (stockFilter === 'low' && !(Number(p.stock) <= Number(p.min_stock) && Number(p.stock) > 0)) return false;
+      if (stockFilter === 'out' && Number(p.stock) > 0) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.name_hi || '').toLowerCase().includes(q) ||
+        (p.name_hinglish || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
+        (p.barcode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [products, search, stockFilter, showInactive]);
+
+  const stockValue = products.reduce((s, p) => s + Number(p.stock) * Number(p.purchase_price), 0);
+
+  /* --------------------------- product ops -------------------------- */
+  const openNewProduct = () => {
+    setPForm({ ...emptyProduct, min_stock: String(shop.low_stock_threshold || 5) });
+    setProductModal(true);
+  };
+
+  const openEditProduct = (p: Product) => {
+    setPForm({
+      id: p.id,
+      name: p.name,
+      name_hi: p.name_hi || '',
+      name_hinglish: p.name_hinglish || '',
+      sku: p.sku || '',
+      barcode: p.barcode || '',
+      category_id: p.category_id || '',
+      supplier_id: p.supplier_id || '',
+      unit: p.unit,
+      purchase_price: String(p.purchase_price),
+      sale_price: String(p.sale_price),
+      mrp: p.mrp == null ? '' : String(p.mrp),
+      gst_percent: String(p.gst_percent),
+      stock: String(p.stock),
+      min_stock: String(p.min_stock),
+      is_active: p.is_active,
+    });
+    setProductModal(true);
+  };
+
+  const saveProductForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pForm.name.trim()) return toast(t('inv.needName'), 'error');
+    setSaving(true);
+    try {
+      await saveProduct(shop.id, {
+        id: pForm.id || undefined,
+        name: pForm.name.trim(),
+        name_hi: pForm.name_hi.trim() || null,
+        name_hinglish: pForm.name_hinglish.trim() || null,
+        sku: pForm.sku.trim() || null,
+        barcode: pForm.barcode.trim() || null,
+        category_id: pForm.category_id || null,
+        supplier_id: pForm.supplier_id || null,
+        unit: pForm.unit,
+        purchase_price: Number(pForm.purchase_price) || 0,
+        sale_price: Number(pForm.sale_price) || 0,
+        mrp: pForm.mrp === '' ? null : Number(pForm.mrp),
+        gst_percent: Number(pForm.gst_percent) || 0,
+        stock: Number(pForm.stock) || 0,
+        min_stock: Number(pForm.min_stock) || 0,
+        is_active: pForm.is_active,
+      });
+      toast(t('inv.productSaved'));
+      setProductModal(false);
+      await load();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeProduct = async (p: Product) => {
+    if (!window.confirm(`${t('inv.deleteConfirm')}\n\n${p.name}`)) return;
+    try {
+      await deleteProduct(p.id);
+      toast(t('inv.productDeleted'), 'info');
+      await load();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  const openAdjust = (p: Product) => {
+    setAdjustFor(p);
+    setAdjType('in');
+    setAdjQty('1');
+    setAdjNote('');
+  };
+
+  const adjPreview = useMemo(() => {
+    if (!adjustFor) return 0;
+    const cur = Number(adjustFor.stock);
+    const q = Number(adjQty) || 0;
+    if (adjType === 'in') return cur + q;
+    if (adjType === 'out') return cur - q;
+    return q;
+  }, [adjustFor, adjType, adjQty]);
+
+  const submitAdjust = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adjustFor) return;
+    if (adjType !== 'set' && (Number(adjQty) || 0) <= 0) return toast(t('inv.adjustQty'), 'error');
+    setSaving(true);
+    try {
+      await adjustStock(adjustFor.id, adjType, Number(adjQty) || 0, adjNote.trim());
+      toast(t('inv.stockAdjusted'));
+      setAdjustFor(null);
+      await load();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /* -------------------------- category ops -------------------------- */
+  const saveCategoryForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cForm.name.trim()) return toast(t('inv.categoryName'), 'error');
+    setSaving(true);
+    try {
+      await saveCategory(shop.id, {
+        id: cForm.id || undefined,
+        name: cForm.name.trim(),
+        name_hi: cForm.name_hi.trim() || null,
+        name_hinglish: cForm.name_hinglish.trim() || null,
+        color: cForm.color,
+      });
+      toast(t('inv.categorySaved'));
+      setCatModal(false);
+      await load();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeCategory = async (c: Category) => {
+    if (!window.confirm(`${t('inv.categoryDeleteConfirm')}\n\n${tp(c)}`)) return;
+    try {
+      await deleteCategory(c.id);
+      toast(t('inv.categoryDeleted'), 'info');
+      await load();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-24">
+        <Spinner className="h-8 w-8" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title={t('inv.title')}
+        sub={t('inv.subtitle', { n: products.length, value: inr(stockValue) })}
+        actions={
+          <>
+            <Tabs
+              tabs={[
+                { id: 'products' as TabId, label: t('inv.tabProducts'), count: products.length },
+                { id: 'categories' as TabId, label: t('inv.tabCategories'), count: categories.length },
+                { id: 'movements' as TabId, label: t('inv.tabMovements') },
+              ]}
+              active={tab}
+              onChange={setTab}
+            />
+            {tab === 'products' && can('inventory_write') && (
+              <Button onClick={openNewProduct}>
+                <Plus className="h-4 w-4" />
+                {t('inv.addProduct')}
+              </Button>
+            )}
+            {tab === 'categories' && can('inventory_write') && (
+              <Button
+                onClick={() => {
+                  setCForm(emptyCategory);
+                  setCatModal(true);
+                }}
+              >
+                <Plus className="h-4 w-4" />
+                {t('inv.addCategory')}
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {/* ------------------------------ products ------------------------------ */}
+      {tab === 'products' && (
+        <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-3">
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('inv.searchPlaceholder')}
+                className="h-9 pl-9 text-sm"
+              />
+            </div>
+            <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+              {(
+                [
+                  ['all', t('common.all')],
+                  ['low', t('inv.filterLow')],
+                  ['out', t('inv.filterOut')],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => setStockFilter(id)}
+                  className={cn(
+                    'rounded-lg px-2.5 py-1.5 text-xs font-bold transition',
+                    stockFilter === id ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {(can('inventory_delete') || showInactive) && (
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-500">
+                <input
+                  type="checkbox"
+                  checked={showInactive}
+                  onChange={(e) => setShowInactive(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                />
+                {t('inv.showInactive')}
+              </label>
+            )}
+          </div>
+
+          {filtered.length === 0 ? (
+            <EmptyState icon={<Package className="h-8 w-8" />} title={t('inv.noProducts')} />
+          ) : (
+            <div className="thin-scroll overflow-x-auto">
+              <table className="w-full min-w-[720px] text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/60 text-left text-[11px] tracking-wide text-slate-400 uppercase">
+                    <th className="px-4 py-2.5 font-bold">{t('inv.productName')}</th>
+                    <th className="px-3 py-2.5 font-bold">{t('inv.category')}</th>
+                    <th className="px-3 py-2.5 text-right font-bold">{t('inv.salePrice')}</th>
+                    <th className="px-3 py-2.5 text-right font-bold">{t('inv.stock')}</th>
+                    <th className="px-3 py-2.5 text-right font-bold">{t('inv.stockValue')}</th>
+                    <th className="px-4 py-2.5 text-right font-bold">{t('common.actions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((p) => {
+                    const low = Number(p.stock) <= Number(p.min_stock);
+                    const out = Number(p.stock) <= 0;
+                    return (
+                      <tr key={p.id} className="border-b border-slate-50 transition hover:bg-slate-50/60">
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[10px] font-black text-white"
+                              style={{ background: p.category_id ? catMap.get(p.category_id)?.color || '#94a3b8' : '#cbd5e1' }}
+                            >
+                              {tp(p).slice(0, 2).toUpperCase()}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="max-w-[220px] truncate font-bold text-slate-800">{tp(p)}</p>
+                              <p className="text-[10px] text-slate-400">
+                                {p.sku || '—'} {p.is_active ? '' : `· ${t('common.inactive')}`}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-xs text-slate-500">
+                          {p.category_id ? tp(catMap.get(p.category_id)) : '—'}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <p className="font-bold text-slate-800">{inr(p.sale_price)}</p>
+                          <p className="text-[10px] text-slate-400">{inr(p.purchase_price)}</p>
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <Badge tone={out ? 'rose' : low ? 'amber' : 'emerald'}>
+                            {num(p.stock)} {p.unit}
+                          </Badge>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-semibold text-slate-600">
+                          {inr(Number(p.stock) * Number(p.purchase_price))}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              onClick={() => openAdjust(p)}
+                              title={t('inv.adjustStock')}
+                              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600"
+                            >
+                              <SlidersHorizontal className="h-4 w-4" />
+                            </button>
+                            {can('inventory_write') && (
+                              <button
+                                onClick={() => openEditProduct(p)}
+                                title={t('common.edit')}
+                                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                            )}
+                            {can('inventory_delete') && (
+                              <button
+                                onClick={() => removeProduct(p)}
+                                title={t('common.delete')}
+                                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* ----------------------------- categories --------------------------- */}
+      {tab === 'categories' && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {categories.map((c) => {
+            const count = products.filter((p) => p.category_id === c.id).length;
+            return (
+              <Card key={c.id} className="flex items-center justify-between gap-3 p-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white" style={{ background: c.color }}>
+                    <Layers className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate font-bold text-slate-800">{tp(c)}</p>
+                    <p className="text-xs text-slate-400">{t('inv.productsCount', { n: count })}</p>
+                  </div>
+                </div>
+                {can('inventory_delete') && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => {
+                        setCForm({ id: c.id, name: c.name, name_hi: c.name_hi || '', name_hinglish: c.name_hinglish || '', color: c.color });
+                        setCatModal(true);
+                      }}
+                      className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={() => removeCategory(c)}
+                      className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+              </Card>
+            );
+          })}
+          {categories.length === 0 && (
+            <Card className="sm:col-span-2 lg:col-span-3">
+              <EmptyState icon={<Layers className="h-8 w-8" />} title={t('inv.addCategory')} />
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* ----------------------------- movements ---------------------------- */}
+      {tab === 'movements' && (
+        <Card className="overflow-hidden">
+          {movements.length === 0 ? (
+            <EmptyState icon={<History className="h-8 w-8" />} title={t('inv.movementsEmpty')} />
+          ) : (
+            <div className="thin-scroll overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/60 text-left text-[11px] tracking-wide text-slate-400 uppercase">
+                    <th className="px-4 py-2.5 font-bold">{t('common.date')}</th>
+                    <th className="px-3 py-2.5 font-bold">{t('inv.productName')}</th>
+                    <th className="px-3 py-2.5 font-bold">{t('common.status')}</th>
+                    <th className="px-3 py-2.5 text-right font-bold">{t('common.qty')}</th>
+                    <th className="px-3 py-2.5 text-right font-bold">{t('inv.newStock')}</th>
+                    <th className="px-4 py-2.5 font-bold">{t('common.notes')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {movements.map((m) => {
+                    const positive = Number(m.qty) >= 0;
+                    const tone =
+                      m.type === 'sale' || m.type === 'adjust_out' ? 'rose' : m.type === 'purchase' ? 'emerald' : 'indigo';
+                    return (
+                      <tr key={m.id} className="border-b border-slate-50 hover:bg-slate-50/60">
+                        <td className="px-4 py-2.5 text-xs whitespace-nowrap text-slate-500">{fmtDateTime(m.created_at, lang)}</td>
+                        <td className="px-3 py-2.5">
+                          <p className="max-w-[200px] truncate font-bold text-slate-700">{tp(m.product)}</p>
+                          <p className="text-[10px] text-slate-400">{m.product?.sku || ''}</p>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <Badge tone={tone}>{t(`inv.type.${m.type}`)}</Badge>
+                        </td>
+                        <td className={cn('px-3 py-2.5 text-right font-extrabold', positive ? 'text-emerald-600' : 'text-rose-600')}>
+                          {positive ? '+' : ''}
+                          {num(m.qty)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-semibold text-slate-600">{num(m.stock_after)}</td>
+                        <td className="max-w-[160px] truncate px-4 py-2.5 text-xs text-slate-400">{m.note || '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* --------------------------- product modal -------------------------- */}
+      <Modal
+        open={productModal}
+        onClose={() => setProductModal(false)}
+        title={pForm.id ? t('inv.editProduct') : t('inv.newProduct')}
+        size="lg"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setProductModal(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button form="product-form" type="submit" loading={saving}>
+              {t('common.save')}
+            </Button>
+          </>
+        }
+      >
+        <form id="product-form" onSubmit={saveProductForm} className="grid gap-3.5 sm:grid-cols-2">
+          <Field label={t('inv.productName')} required className="sm:col-span-2">
+            <Input value={pForm.name} onChange={(e) => setPForm({ ...pForm, name: e.target.value })} placeholder="Reynolds 045 Gel Pen (Blue)" />
+          </Field>
+          <Field label={t('inv.productNameHi')}>
+            <Input value={pForm.name_hi} onChange={(e) => setPForm({ ...pForm, name_hi: e.target.value })} placeholder="रेनोल्ड्स 045 जेल पेन (नीला)" />
+          </Field>
+          <Field label={t('inv.productNameHinglish')}>
+            <Input value={pForm.name_hinglish} onChange={(e) => setPForm({ ...pForm, name_hinglish: e.target.value })} placeholder="Reynolds 045 Gel Pen (Neela)" />
+          </Field>
+          <Field label={t('inv.sku')}>
+            <Input value={pForm.sku} onChange={(e) => setPForm({ ...pForm, sku: e.target.value })} placeholder="PEN-045B" />
+          </Field>
+          <Field label={t('inv.barcode')}>
+            <Input value={pForm.barcode} onChange={(e) => setPForm({ ...pForm, barcode: e.target.value })} placeholder="8901234567890" />
+          </Field>
+          <Field label={t('inv.category')}>
+            <Select value={pForm.category_id} onChange={(e) => setPForm({ ...pForm, category_id: e.target.value })}>
+              <option value="">—</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {tp(c)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('inv.supplier')}>
+            <Select value={pForm.supplier_id} onChange={(e) => setPForm({ ...pForm, supplier_id: e.target.value })}>
+              <option value="">—</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('inv.unit')}>
+            <Select value={pForm.unit} onChange={(e) => setPForm({ ...pForm, unit: e.target.value })}>
+              {UNITS.map((u) => (
+                <option key={u} value={u}>
+                  {t(`unit.${u}`)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('inv.gst')}>
+            <Input type="number" step="0.01" value={pForm.gst_percent} onChange={(e) => setPForm({ ...pForm, gst_percent: e.target.value })} />
+          </Field>
+          <Field label={t('inv.purchasePrice')}>
+            <Input type="number" step="0.01" value={pForm.purchase_price} onChange={(e) => setPForm({ ...pForm, purchase_price: e.target.value })} placeholder="0" />
+          </Field>
+          <Field label={t('inv.salePrice')}>
+            <Input type="number" step="0.01" value={pForm.sale_price} onChange={(e) => setPForm({ ...pForm, sale_price: e.target.value })} placeholder="0" />
+          </Field>
+          <Field label={t('inv.mrp')}>
+            <Input type="number" step="0.01" value={pForm.mrp} onChange={(e) => setPForm({ ...pForm, mrp: e.target.value })} placeholder="0" />
+          </Field>
+          {!pForm.id && (
+            <Field label={t('inv.stock')} hint={t('inv.adjustStock')}>
+              <Input type="number" step="0.01" value={pForm.stock} onChange={(e) => setPForm({ ...pForm, stock: e.target.value })} />
+            </Field>
+          )}
+          <Field label={t('inv.minStock')}>
+            <Input type="number" step="0.01" value={pForm.min_stock} onChange={(e) => setPForm({ ...pForm, min_stock: e.target.value })} />
+          </Field>
+          <label className="flex items-center gap-2 pt-5 text-sm font-semibold text-slate-600 sm:col-span-2">
+            <input
+              type="checkbox"
+              checked={pForm.is_active}
+              onChange={(e) => setPForm({ ...pForm, is_active: e.target.checked })}
+              className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+            />
+            {t('common.active')}
+          </label>
+        </form>
+      </Modal>
+
+      {/* --------------------------- adjust modal --------------------------- */}
+      <Modal
+        open={!!adjustFor}
+        onClose={() => setAdjustFor(null)}
+        title={t('inv.adjustTitle', { name: adjustFor ? tp(adjustFor) : '' })}
+        sub={`${t('inv.currentStock')}: ${adjustFor ? `${num(adjustFor.stock)} ${adjustFor.unit}` : ''}`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setAdjustFor(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button form="adjust-form" type="submit" loading={saving}>
+              {t('common.save')}
+            </Button>
+          </>
+        }
+      >
+        <form id="adjust-form" onSubmit={submitAdjust} className="space-y-4">
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                ['in', t('inv.adjustIn'), <ArrowUpCircle key="i" className="h-4 w-4" />],
+                ['out', t('inv.adjustOut'), <ArrowDownCircle key="o" className="h-4 w-4" />],
+                ['set', t('inv.adjustSet'), <Boxes key="s" className="h-4 w-4" />],
+              ] as const
+            ).map(([id, label, icon]) => (
+              <button
+                type="button"
+                key={id}
+                onClick={() => setAdjType(id)}
+                className={cn(
+                  'flex flex-col items-center gap-1 rounded-xl px-2 py-2.5 text-[11px] font-bold transition',
+                  adjType === id ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                )}
+              >
+                {icon}
+                {label}
+              </button>
+            ))}
+          </div>
+          <Field label={t('inv.adjustQty')}>
+            <Input type="number" step="0.01" min={0} value={adjQty} onChange={(e) => setAdjQty(e.target.value)} className="text-lg font-extrabold" />
+          </Field>
+          <Field label={t('inv.adjustNote')}>
+            <Input value={adjNote} onChange={(e) => setAdjNote(e.target.value)} placeholder="Damaged / found / counting…" />
+          </Field>
+          <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 text-sm">
+            <span className="font-semibold text-slate-500">{t('inv.newStock')}</span>
+            <span className={cn('text-lg font-black', adjPreview < 0 ? 'text-rose-600' : 'text-slate-900')}>
+              {num(adjPreview)} {adjustFor?.unit}
+            </span>
+          </div>
+        </form>
+      </Modal>
+
+      {/* -------------------------- category modal -------------------------- */}
+      <Modal
+        open={catModal}
+        onClose={() => setCatModal(false)}
+        title={cForm.id ? t('inv.editCategory') : t('inv.addCategory')}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCatModal(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button form="category-form" type="submit" loading={saving}>
+              {t('common.save')}
+            </Button>
+          </>
+        }
+      >
+        <form id="category-form" onSubmit={saveCategoryForm} className="space-y-3.5">
+          <Field label={t('inv.categoryName')} required>
+            <Input value={cForm.name} onChange={(e) => setCForm({ ...cForm, name: e.target.value })} placeholder="Pens & Pencils" />
+          </Field>
+          <Field label={t('inv.categoryNameHi')}>
+            <Input value={cForm.name_hi} onChange={(e) => setCForm({ ...cForm, name_hi: e.target.value })} placeholder="पेन और पेंसिल" />
+          </Field>
+          <Field label={t('inv.categoryNameHinglish')}>
+            <Input value={cForm.name_hinglish} onChange={(e) => setCForm({ ...cForm, name_hinglish: e.target.value })} placeholder="Pen aur Pencil" />
+          </Field>
+          <Field label={t('inv.color')}>
+            <div className="flex flex-wrap items-center gap-2">
+              {COLORS.map((col) => (
+                <button
+                  type="button"
+                  key={col}
+                  onClick={() => setCForm({ ...cForm, color: col })}
+                  className={cn(
+                    'h-7 w-7 rounded-full ring-offset-2 transition',
+                    cForm.color === col ? 'ring-2 ring-slate-900' : 'hover:scale-110'
+                  )}
+                  style={{ background: col }}
+                />
+              ))}
+              <input
+                type="color"
+                value={cForm.color}
+                onChange={(e) => setCForm({ ...cForm, color: e.target.value })}
+                className="h-8 w-10 cursor-pointer rounded-lg border border-slate-200 bg-white p-0.5"
+              />
+            </div>
+          </Field>
+        </form>
+      </Modal>
+    </div>
+  );
+}

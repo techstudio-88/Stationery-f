@@ -1,0 +1,261 @@
+export type Role = 'owner' | 'manager' | 'cashier' | 'worker';
+export type Lang = 'en' | 'hi' | 'hinglish';
+
+export interface Shop {
+  id: string;
+  name: string;
+  owner_name: string | null;
+  phone: string | null;
+  address: string | null;
+  gstin: string | null;
+  invoice_prefix: string;
+  invoice_footer: string;
+  low_stock_threshold: number;
+  invite_code: string;
+  created_at: string;
+}
+
+export interface Profile {
+  id: string;
+  shop_id: string;
+  full_name: string;
+  email: string | null;
+  phone: string | null;
+  role: Role;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface Category {
+  id: string;
+  shop_id: string;
+  name: string;
+  name_hi: string | null;
+  name_hinglish: string | null;
+  color: string;
+  sort_order: number;
+}
+
+export interface Supplier {
+  id: string;
+  shop_id: string;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  gstin: string | null;
+  balance: number;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface Product {
+  id: string;
+  shop_id: string;
+  name: string;
+  name_hi: string | null;
+  name_hinglish: string | null;
+  sku: string | null;
+  barcode: string | null;
+  category_id: string | null;
+  supplier_id: string | null;
+  unit: string;
+  purchase_price: number;
+  sale_price: number;
+  mrp: number | null;
+  gst_percent: number;
+  stock: number;
+  min_stock: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Customer {
+  id: string;
+  shop_id: string;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  gstin: string | null;
+  credit_limit: number;
+  balance: number;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface StockMovement {
+  id: string;
+  shop_id: string;
+  product_id: string;
+  type: 'purchase' | 'sale' | 'adjust_in' | 'adjust_out' | 'opening' | 'return';
+  qty: number;
+  stock_after: number;
+  note: string | null;
+  reference_id: string | null;
+  created_by: string | null;
+  created_at: string;
+  product?: { name: string; name_hi: string | null; name_hinglish: string | null; sku: string | null };
+}
+
+export interface Sale {
+  id: string;
+  shop_id: string;
+  invoice_no: string;
+  customer_id: string | null;
+  customer_name: string | null;
+  subtotal: number;
+  discount: number;
+  tax_total: number;
+  grand_total: number;
+  paid_amount: number;
+  due_amount: number;
+  payment_mode: 'cash' | 'upi' | 'card' | 'credit';
+  change_amount: number;
+  profit: number;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  items?: SaleItem[];
+  cashier?: { full_name: string } | null;
+}
+
+export interface SaleItem {
+  id: string;
+  sale_id: string;
+  shop_id: string;
+  product_id: string | null;
+  name: string;
+  name_hi: string | null;
+  name_hinglish: string | null;
+  qty: number;
+  unit: string | null;
+  unit_price: number;
+  discount: number;
+  gst_percent: number;
+  tax_amount: number;
+  cost_price: number;
+  line_total: number;
+}
+
+export interface Purchase {
+  id: string;
+  shop_id: string;
+  supplier_id: string | null;
+  bill_no: string | null;
+  subtotal: number;
+  discount: number;
+  grand_total: number;
+  paid_amount: number;
+  due_amount: number;
+  payment_mode: string;
+  status: 'received' | 'partial' | 'pending';
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  supplier?: { name: string } | null;
+  items?: PurchaseItem[];
+}
+
+export interface PurchaseItem {
+  id: string;
+  purchase_id: string;
+  shop_id: string;
+  product_id: string | null;
+  name: string;
+  qty: number;
+  unit: string | null;
+  unit_cost: number;
+  line_total: number;
+}
+
+export interface Expense {
+  id: string;
+  shop_id: string;
+  category: string;
+  description: string;
+  amount: number;
+  payment_mode: string;
+  expense_date: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface Employee {
+  id: string;
+  shop_id: string;
+  profile_id: string | null;
+  name: string;
+  phone: string | null;
+  role: string;
+  designation: string | null;
+  salary: number;
+  join_date: string;
+  status: 'active' | 'inactive';
+  notes: string | null;
+  created_at: string;
+}
+
+export interface Attendance {
+  id: string;
+  shop_id: string;
+  employee_id: string;
+  date: string;
+  status: 'present' | 'absent' | 'half_day' | 'leave';
+  note: string | null;
+}
+
+export interface SalaryPayment {
+  id: string;
+  shop_id: string;
+  employee_id: string;
+  month: string;
+  amount: number;
+  paid_date: string;
+  mode: string;
+  note: string | null;
+  created_at: string;
+  employee?: { name: string } | null;
+}
+
+export interface Collection {
+  id: string;
+  shop_id: string;
+  party_type: 'customer' | 'supplier';
+  party_id: string;
+  party_name: string | null;
+  amount: number;
+  mode: string;
+  note: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface ActivityLog {
+  id: string;
+  shop_id: string;
+  user_id: string | null;
+  user_name: string | null;
+  action: string;
+  entity: string | null;
+  entity_id: string | null;
+  details: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface DailySale {
+  day: string;
+  invoices: number;
+  revenue: number;
+  profit: number;
+  discount: number;
+}
+
+export interface TopProduct {
+  product_id: string | null;
+  name: string;
+  name_hi: string | null;
+  name_hinglish: string | null;
+  qty: number;
+  revenue: number;
+  profit: number;
+}
