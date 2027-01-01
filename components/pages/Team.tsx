@@ -29,6 +29,7 @@ import {
   Tabs,
   cn,
 } from '../ui';
+import { QrUpload, UpiPay } from '../UpiPay';
 import { useApp } from '../../lib/app-context';
 import { useI18n, type TKey } from '../../lib/i18n';
 import {
@@ -63,6 +64,8 @@ interface EmployeeForm {
   salary: string;
   join_date: string;
   status: 'active' | 'inactive';
+  upi_id: string;
+  upi_qr: string;
 }
 
 const emptyEmp: EmployeeForm = {
@@ -74,6 +77,8 @@ const emptyEmp: EmployeeForm = {
   salary: '',
   join_date: todayISO(),
   status: 'active',
+  upi_id: '',
+  upi_qr: '',
 };
 
 export default function Team() {
@@ -183,6 +188,8 @@ export default function Team() {
         salary: Number(eForm.salary) || 0,
         join_date: eForm.join_date,
         status: eForm.status,
+        upi_id: eForm.upi_id.trim() || null,
+        upi_qr: eForm.upi_qr || null,
       });
       toast(t('team.employeeSaved'));
       setEmpModal(false);
@@ -490,6 +497,9 @@ export default function Team() {
                       <p className="mt-1 text-[11px] text-slate-400">
                         {t('team.lastSalary')}: {last ? `${last.month} · ${inr(last.amount)}` : t('team.neverPaid')}
                       </p>
+                      {(emp.upi_id || emp.upi_qr) && (
+                        <p className="mt-0.5 truncate text-[11px] font-semibold text-emerald-600">{emp.upi_id || t('upi.qr')}</p>
+                      )}
                     </div>
                     <div className="flex shrink-0 flex-col gap-1.5">
                       <Button
@@ -517,6 +527,8 @@ export default function Team() {
                               salary: String(emp.salary),
                               join_date: String(emp.join_date).slice(0, 10),
                               status: emp.status,
+                              upi_id: emp.upi_id || '',
+                              upi_qr: emp.upi_qr || '',
                             });
                             setEmpModal(true);
                           }}
@@ -600,6 +612,12 @@ export default function Team() {
           <Field label={t('team.salary')}>
             <Input type="number" min={0} value={eForm.salary} onChange={(e) => setEForm({ ...eForm, salary: e.target.value })} placeholder="12000" />
           </Field>
+          <Field label={t('upi.id')} hint={t('upi.idHint')} className="sm:col-span-2">
+            <Input value={eForm.upi_id} onChange={(e) => setEForm({ ...eForm, upi_id: e.target.value })} placeholder="raju@okaxis" />
+          </Field>
+          <Field label={t('upi.qr')} hint={t('upi.qrHint')} className="sm:col-span-2">
+            <QrUpload value={eForm.upi_qr} onChange={(v) => setEForm({ ...eForm, upi_qr: v })} />
+          </Field>
           <Field label={t('team.joinDate')}>
             <Input type="date" value={eForm.join_date} onChange={(e) => setEForm({ ...eForm, join_date: e.target.value })} />
           </Field>
@@ -650,6 +668,11 @@ export default function Team() {
               ))}
             </div>
           </Field>
+          {payMode === 'upi' && payFor ? (
+            <UpiPay upiId={payFor.upi_id} upiQr={payFor.upi_qr} name={payFor.name} amount={Number(payAmount) || 0} />
+          ) : (
+            <p className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-400">{t('upi.onlyUpi')}</p>
+          )}
           <Field label={t('common.notes')}>
             <Input value={payNote} onChange={(e) => setPayNote(e.target.value)} />
           </Field>

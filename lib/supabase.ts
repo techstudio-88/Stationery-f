@@ -16,3 +16,18 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     detectSessionInUrl: true,
   },
 });
+/**
+ * Separate Supabase client for the platform admin panel (/yug@admin).
+ * It keeps its own session in localStorage so signing in as admin never
+ * signs the shop user out.
+ */
+export const adminSupabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: false,
+    storageKey: 'kk_admin_auth',
+  },
+});
+
+export const ADMIN_EMAIL = 'admin@yugadmin.in';

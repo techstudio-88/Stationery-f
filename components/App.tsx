@@ -3,11 +3,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { I18nProvider } from '../lib/i18n';
 import { supabase } from '../lib/supabase';
-import { getProfile, getShop, signOut } from '../lib/db';
-import type { Profile, Shop } from '../lib/types';
+import { getProfile, getShop, mySubscription, signOut } from '../lib/db';
+import type { Profile, Shop, ShopSubscription } from '../lib/types';
 import Splash from './Splash';
 import AuthScreen from './AuthScreen';
 import AppShell from './AppShell';
+import LockScreen from './LockScreen';
 import { AppProvider } from '../lib/app-context';
 import { LogoMark } from './Logo';
 
@@ -25,6 +26,7 @@ function Root() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [shop, setShop] = useState<Shop | null>(null);
+  const [sub, setSub] = useState<ShopSubscription | null>(null);
 
   const resolveSession = useCallback(async () => {
     setBootError(null);
@@ -35,6 +37,7 @@ function Root() {
         setUser(null);
         setProfile(null);
         setShop(null);
+        setSub(null);
         return;
       }
       setUser({ id: session.user.id, email: session.user.email });
@@ -43,9 +46,11 @@ function Root() {
         setProfile(p);
         const s = await getShop(p.shop_id);
         setShop(s);
+        setSub(await mySubscription());
       } else {
         setProfile(null);
         setShop(null);
+        setSub(null);
       }
     } catch (err) {
       setBootError((err as Error).message || 'Failed to load');
@@ -140,6 +145,10 @@ function Root() {
         onSignedOut={handleSignOut}
       />
     );
+  }
+
+  if (sub && sub.status !== 'active') {
+    return <LockScreen sub={sub} shopName={shop.name} onSignOut={handleSignOut} />;
   }
 
   return (

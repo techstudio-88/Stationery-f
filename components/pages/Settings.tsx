@@ -11,13 +11,15 @@ import {
   LogOut,
   Play,
   RefreshCw,
+  RotateCcw,
   Save,
+  ShieldCheck,
   User,
 } from 'lucide-react';
 import { Badge, Button, Card, Field, Input, PageHeader, SectionTitle, Spinner, cn } from '../ui';
 import { useApp } from '../../lib/app-context';
 import { useI18n, LANG_SHORT } from '../../lib/i18n';
-import { backupAll, listActivity, regenerateInviteCode, signOut, updateShop } from '../../lib/db';
+import { backupAll, listActivity, regenerateInviteCode, resetDemoData, signOut, updateShop } from '../../lib/db';
 import { downloadFile, fmtDateTime, todayISO } from '../../lib/format';
 import type { ActivityLog, Lang } from '../../lib/types';
 
@@ -41,6 +43,7 @@ export default function SettingsPage() {
 
   const [activity, setActivity] = useState<ActivityLog[]>([]);
   const [actLoading, setActLoading] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
     setForm({
@@ -104,6 +107,20 @@ export default function SettingsPage() {
       toast(t('set.backupDone'));
     } catch (err) {
       toast((err as Error).message, 'error');
+    }
+  };
+
+  const doResetDemo = async () => {
+    if (!window.confirm(t('set.resetDemoConfirm'))) return;
+    setResetting(true);
+    try {
+      await resetDemoData();
+      toast(t('set.resetDemoDone'));
+      await refresh();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -259,6 +276,13 @@ export default function SettingsPage() {
                 <Play className="h-3.5 w-3.5" />
                 Replay logo animation
               </Button>
+              <a
+                href="/yug@admin"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {t('set.adminLink')}
+              </a>
               <Button
                 variant="danger"
                 size="sm"
@@ -335,6 +359,27 @@ export default function SettingsPage() {
                 </div>
               ))}
             </div>
+          )}
+        </Card>
+
+        {/* reset demo data */}
+        <Card className="p-5">
+          <SectionTitle
+            title={
+              <span className="flex items-center gap-2">
+                <RotateCcw className="h-4 w-4 text-rose-500" />
+                {t('set.resetDemo')}
+              </span>
+            }
+            sub={t('set.resetDemoDesc')}
+          />
+          {role === 'owner' ? (
+            <Button variant="danger" onClick={doResetDemo} loading={resetting}>
+              <RotateCcw className="h-4 w-4" />
+              {resetting ? t('set.resetDemoBusy') : t('set.resetDemoBtn')}
+            </Button>
+          ) : (
+            <p className="text-xs text-slate-400">{t('set.ownerOnly')}</p>
           )}
         </Card>
       </div>

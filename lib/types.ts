@@ -44,6 +44,8 @@ export interface Supplier {
   address: string | null;
   gstin: string | null;
   balance: number;
+  upi_id: string | null;
+  upi_qr: string | null;
   notes: string | null;
   created_at: string;
 }
@@ -191,6 +193,8 @@ export interface Employee {
   salary: number;
   join_date: string;
   status: 'active' | 'inactive';
+  upi_id: string | null;
+  upi_qr: string | null;
   notes: string | null;
   created_at: string;
 }
@@ -258,4 +262,52 @@ export interface TopProduct {
   qty: number;
   revenue: number;
   profit: number;
+}
+/* ------------------------- platform / admin ------------------------- */
+
+export interface ShopSubscription {
+  shop_id: string;
+  plan_months: number;
+  starts_at: string | null;
+  ends_at: string | null;
+  status: 'active' | 'suspended' | 'expired';
+  amount: number;
+  upi_id: string;
+  days_left: number | null;
+  grace_days_left: number | null;
+  last_reminder_at: string | null;
+  missing?: boolean;
+}
+
+export interface AdminShop {
+  shop_id: string;
+  shop_name: string;
+  owner_name: string;
+  owner_email: string;
+  owner_phone: string;
+  plan_months: number;
+  starts_at: string;
+  ends_at: string;
+  status: 'active' | 'suspended' | 'expired';
+  amount: number;
+  upi_id: string;
+  days_left: number;
+  grace_days_left: number;
+  revenue: number;
+  sales_count: number;
+  products_count: number;
+  staff_count: number;
+  last_sale_at: string | null;
+  created_at: string;
+  last_reminder_at: string | null;
+}
+
+export interface PaymentReminder {
+  id: string;
+  shop_id: string;
+  channel: string;
+  message: string;
+  sent_by: string | null;
+  sent_at: string;
+  shop?: { name: string } | null;
 }

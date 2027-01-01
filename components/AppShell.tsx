@@ -238,16 +238,18 @@ export default function AppShell() {
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-5 sm:px-6 sm:py-6">
-          {activePage === 'dashboard' && <Dashboard onNavigate={go} />}
-          {activePage === 'pos' && <Pos />}
-          {activePage === 'sales' && <Sales />}
-          {activePage === 'inventory' && <Inventory />}
-          {activePage === 'purchases' && <Purchases />}
-          {activePage === 'customers' && <Customers />}
-          {activePage === 'team' && <Team />}
-          {activePage === 'expenses' && <Expenses />}
-          {activePage === 'reports' && <Reports />}
-          {activePage === 'settings' && <SettingsPage />}
+          <div key={activePage} className="kk-page-in">
+            {activePage === 'dashboard' && <Dashboard onNavigate={go} />}
+            {activePage === 'pos' && <Pos />}
+            {activePage === 'sales' && <Sales />}
+            {activePage === 'inventory' && <Inventory />}
+            {activePage === 'purchases' && <Purchases />}
+            {activePage === 'customers' && <Customers />}
+            {activePage === 'team' && <Team />}
+            {activePage === 'expenses' && <Expenses />}
+            {activePage === 'reports' && <Reports />}
+            {activePage === 'settings' && <SettingsPage />}
+          </div>
         </main>
       </div>
     </div>

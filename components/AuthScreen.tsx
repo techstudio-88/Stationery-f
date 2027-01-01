@@ -291,7 +291,10 @@ export default function AuthScreen({ onboarding, userEmail, onAuthed, onSignedOu
 
               {!onboarding && (
                 <div className="pt-2">
-                  <p className="mb-2 text-[11px] font-bold tracking-wide text-slate-400 uppercase">{t('auth.demoTitle')}</p>
+                  <p className="mb-2 flex items-center gap-2 text-[11px] font-bold tracking-wide text-slate-400 uppercase">
+                    {t('auth.demoTitle')}
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">DEMO</span>
+                  </p>
                   <div className="grid grid-cols-2 gap-2">
                     {DEMO_ACCOUNTS.map((d) => (
                       <button
@@ -313,6 +316,9 @@ export default function AuthScreen({ onboarding, userEmail, onAuthed, onSignedOu
                     ))}
                   </div>
                   <p className="mt-2 text-center text-[11px] text-slate-400">{t('auth.demoHint')}</p>
+                  <p className="mt-1 rounded-xl bg-amber-50 px-3 py-2 text-center text-[11px] leading-relaxed text-amber-800">
+                    {t('auth.demoNote')}
+                  </p>
                 </div>
               )}
             </form>
@@ -323,6 +329,7 @@ export default function AuthScreen({ onboarding, userEmail, onAuthed, onSignedOu
               <p className="rounded-xl bg-indigo-50/70 px-3 py-2 text-xs font-medium text-indigo-700">
                 {t('auth.createShopDesc')} · {t('auth.shopReady')}
               </p>
+              <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">{t('auth.createEmptyNote')}</p>
               <div className="grid gap-3.5 sm:grid-cols-2">
                 <Field label={t('auth.fullName')} required>
                   <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Aarav Sharma" />

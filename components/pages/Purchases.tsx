@@ -7,6 +7,7 @@ import {
   HandCoins,
   Pencil,
   Plus,
+  Smartphone,
   Trash2,
   Truck,
   X,
@@ -25,6 +26,7 @@ import {
   Tabs,
   cn,
 } from '../ui';
+import { QrUpload, UpiPay } from '../UpiPay';
 import { useApp } from '../../lib/app-context';
 import { useI18n } from '../../lib/i18n';
 import {
@@ -56,10 +58,12 @@ interface SupplierForm {
   phone: string;
   address: string;
   gstin: string;
+  upi_id: string;
+  upi_qr: string;
   notes: string;
 }
 
-const emptySupplier: SupplierForm = { id: '', name: '', phone: '', address: '', gstin: '', notes: '' };
+const emptySupplier: SupplierForm = { id: '', name: '', phone: '', address: '', gstin: '', upi_id: '', upi_qr: '', notes: '' };
 
 export default function Purchases() {
   const { t, tp, lang } = useI18n();
@@ -207,6 +211,8 @@ export default function Purchases() {
         phone: sForm.phone.trim() || null,
         address: sForm.address.trim() || null,
         gstin: sForm.gstin.trim() || null,
+        upi_id: sForm.upi_id.trim() || null,
+        upi_qr: sForm.upi_qr || null,
         notes: sForm.notes.trim() || null,
       });
       toast(t('pur.supplierSaved'));
@@ -369,6 +375,12 @@ export default function Purchases() {
                       <div className="min-w-0">
                         <p className="truncate font-bold text-slate-800">{s.name}</p>
                         <p className="text-xs text-slate-400">{s.phone || '—'}</p>
+                        {(s.upi_id || s.upi_qr) && (
+                          <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-semibold text-emerald-600">
+                            <Smartphone className="h-3 w-3 shrink-0" />
+                            {s.upi_id || t('upi.qr')}
+                          </p>
+                        )}
                         {s.address && <p className="mt-0.5 truncate text-xs text-slate-400">{s.address}</p>}
                       </div>
                     </div>
@@ -401,6 +413,8 @@ export default function Purchases() {
                           phone: s.phone || '',
                           address: s.address || '',
                           gstin: s.gstin || '',
+                          upi_id: s.upi_id || '',
+                          upi_qr: s.upi_qr || '',
                           notes: s.notes || '',
                         });
                         setSupModal(true);
@@ -605,6 +619,12 @@ export default function Purchases() {
           <Field label={t('common.address')} className="sm:col-span-2">
             <Input value={sForm.address} onChange={(e) => setSForm({ ...sForm, address: e.target.value })} />
           </Field>
+          <Field label={t('upi.id')} hint={t('upi.idHint')} className="sm:col-span-2">
+            <Input value={sForm.upi_id} onChange={(e) => setSForm({ ...sForm, upi_id: e.target.value })} placeholder="sharma@okaxis" />
+          </Field>
+          <Field label={t('upi.qr')} hint={t('upi.qrHint')} className="sm:col-span-2">
+            <QrUpload value={sForm.upi_qr} onChange={(v) => setSForm({ ...sForm, upi_qr: v })} />
+          </Field>
           <Field label={t('common.notes')} className="sm:col-span-2">
             <Input value={sForm.notes} onChange={(e) => setSForm({ ...sForm, notes: e.target.value })} />
           </Field>
@@ -646,6 +666,11 @@ export default function Purchases() {
               ))}
             </div>
           </Field>
+          {payMode2 === 'upi' && payFor ? (
+            <UpiPay upiId={payFor.upi_id} upiQr={payFor.upi_qr} name={payFor.name} amount={Number(payAmount) || 0} />
+          ) : (
+            <p className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-400">{t('upi.onlyUpi')}</p>
+          )}
           <Field label={t('common.notes')}>
             <Input value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="UPI / cash…" />
           </Field>

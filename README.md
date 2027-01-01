@@ -117,3 +117,19 @@ lib/
   app-context.tsx    roles → permissions, toasts, shop patch/refresh
   types.ts, format.ts
 ```
+## 🔐 Admin panel (`/yug@admin`)
+
+Platform-owner panel, password protected (separate Supabase session, so it never signs the shop user out).
+
+- Every shop with owner, plan (months), period, days left, sales, bills, products, staff
+- **Activate / extend** with a chosen duration (1 / 3 / 6 / 12 months) — an active shop's period extends from its current end date
+- **Deactivate** a shop → its users see a "Subscription inactive" screen with the recharge UPI ID
+- **Owner password** generator (fresh random password for that shop's owner)
+- **Payment reminders** carrying our UPI ID (`8859985492@fam`) — one-click WhatsApp / copy, logged per shop
+- **90-day data safety**: an expired shop's data is kept 90 days, then deleted automatically (a sweep runs on every admin page load, plus a manual *Purge now*)
+
+New shops created from *Create my shop* start **empty** (no demo data) and get their **first month free automatically**. The demo shop (`owner@kalamkosh.in`) keeps its sample data and stays active.
+
+## 💳 UPI payments (suppliers & staff)
+
+Suppliers and employees can store a **UPI ID** and/or a **UPI QR photo** in their form. When you pay a supplier or a salary and pick the **UPI** mode, the QR appears (uploaded image, or generated from the UPI ID) with a **Pay with UPI app** button that opens any UPI app on that exact QR / UPI ID.

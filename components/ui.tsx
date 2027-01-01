@@ -73,7 +73,10 @@ export function Card({
   return (
     <div
       {...rest}
-      className={cn('rounded-2xl border border-slate-200/80 bg-white shadow-sm shadow-slate-200/40', className)}
+      className={cn(
+        'rounded-2xl border border-slate-200/80 bg-white shadow-sm shadow-slate-200/40 transition duration-200 hover:shadow-md',
+        className
+      )}
     >
       {children}
     </div>
@@ -221,10 +224,10 @@ export function Modal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
-      <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="kk-fade absolute inset-0 bg-slate-900/50 backdrop-blur-[2px]" onClick={onClose} />
       <div
         className={cn(
-          'relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl',
+          'kk-modal-in relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl',
           width
         )}
       >
@@ -278,7 +281,7 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center">
-      {icon && <div className="mb-1 text-slate-300">{icon}</div>}
+      {icon && <div className="kk-float mb-1 text-slate-300">{icon}</div>}
       <p className="text-sm font-semibold text-slate-600">{title}</p>
       {hint && <p className="max-w-sm text-xs text-slate-400">{hint}</p>}
       {action && <div className="mt-2">{action}</div>}
@@ -313,7 +316,9 @@ export function StatCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-xs font-semibold tracking-wide text-slate-500 uppercase">{label}</p>
-          <p className="mt-1.5 truncate text-xl font-extrabold tracking-tight text-slate-900">{value}</p>
+          <p key={String(value)} className="kk-pop mt-1.5 truncate text-xl font-extrabold tracking-tight text-slate-900">
+            {value}
+          </p>
           {sub && <p className="mt-1 truncate text-xs text-slate-400">{sub}</p>}
         </div>
         {icon && <div className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-xl', iconTone[tone])}>{icon}</div>}
@@ -340,7 +345,7 @@ export function Tabs<T extends string>({
           className={cn(
             'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm',
             active === tb.id
-              ? 'bg-white text-indigo-700 shadow-sm'
+              ? 'kk-pop bg-white text-indigo-700 shadow-sm'
               : 'text-slate-500 hover:text-slate-700'
           )}
         >

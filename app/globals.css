@@ -200,3 +200,126 @@ body {
     display: none !important;
   }
 }
+/* ---------- extra motion: pages, modals, stagger, pulses ---------- */
+@keyframes kk-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.kk-page-in {
+  animation: kk-page-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kk-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.kk-modal-in {
+  animation: kk-modal-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kk-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.kk-slide-in {
+  animation: kk-slide-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kk-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 18px rgba(99, 102, 241, 0);
+  }
+}
+.kk-ring {
+  animation: kk-ring 1.6s ease-out infinite;
+}
+
+@keyframes kk-bounce-soft {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+.kk-bounce-soft {
+  animation: kk-bounce-soft 2.2s ease-in-out infinite;
+}
+
+@keyframes kk-shine {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+.kk-shine {
+  position: relative;
+  overflow: hidden;
+}
+.kk-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.35) 50%, transparent 80%);
+  animation: kk-shine 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* staggered entrance for lists */
+.kk-stagger > * {
+  animation: kk-fade-up 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.kk-stagger > *:nth-child(1) { animation-delay: 0.02s; }
+.kk-stagger > *:nth-child(2) { animation-delay: 0.07s; }
+.kk-stagger > *:nth-child(3) { animation-delay: 0.12s; }
+.kk-stagger > *:nth-child(4) { animation-delay: 0.17s; }
+.kk-stagger > *:nth-child(5) { animation-delay: 0.22s; }
+.kk-stagger > *:nth-child(6) { animation-delay: 0.27s; }
+.kk-stagger > *:nth-child(7) { animation-delay: 0.32s; }
+.kk-stagger > *:nth-child(8) { animation-delay: 0.37s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .kk-draw,
+  .kk-pop,
+  .kk-fade-up,
+  .kk-fade,
+  .kk-float,
+  .kk-spin-slow,
+  .kk-shimmer,
+  .kk-progress,
+  .kk-bar-rise,
+  .kk-glow,
+  .kk-page-in,
+  .kk-modal-in,
+  .kk-slide-in,
+  .kk-ring,
+  .kk-bounce-soft,
+  .kk-shine::after,
+  .kk-stagger > * {
+    animation: none !important;
+  }
+}

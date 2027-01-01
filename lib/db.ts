@@ -1,6 +1,7 @@
-import { supabase } from './supabase';
+import { ADMIN_EMAIL, adminSupabase, supabase } from './supabase';
 import type {
   ActivityLog,
+  AdminShop,
   Attendance,
   Category,
   Collection,
@@ -10,6 +11,7 @@ import type {
   Expense,
   Product,
   Profile,
+  PaymentReminder,
   Purchase,
   PurchaseItem,
   Role,
@@ -17,6 +19,7 @@ import type {
   SaleItem,
   SalaryPayment,
   Shop,
+  ShopSubscription,
   StockMovement,
   Supplier,
   TopProduct,
@@ -218,6 +221,8 @@ export async function saveSupplier(shopId: string, s: Partial<Supplier> & { name
     phone: s.phone || null,
     address: s.address || null,
     gstin: s.gstin || null,
+    upi_id: s.upi_id || null,
+    upi_qr: s.upi_qr || null,
     notes: s.notes || null,
   };
   if (s.id) {
@@ -457,6 +462,8 @@ export async function saveEmployee(shopId: string, e: Partial<Employee> & { name
     salary: Number(e.salary ?? 0),
     join_date: e.join_date || new Date().toISOString().slice(0, 10),
     status: e.status || 'active',
+    upi_id: e.upi_id || null,
+    upi_qr: e.upi_qr || null,
     notes: e.notes || null,
   };
   if (e.id) {
@@ -574,4 +581,86 @@ export async function backupAll(shopId: string) {
     employees,
     collections,
   };
+}
+/* ------------------------ subscription / lock ------------------------ */
+
+export async function mySubscription(): Promise<ShopSubscription | null> {
+  const { data, error } = await supabase.rpc('my_subscription');
+  if (error) return null;
+  return (data as ShopSubscription | null) ?? null;
+}
+
+export async function resetDemoData(): Promise<{ ok: boolean; products: number; sales: number }> {
+  const { data, error } = await supabase.rpc('reset_demo_data');
+  if (error) throw new Error(error.message);
+  return data as { ok: boolean; products: number; sales: number };
+}
+
+/* ------------------------------ admin ------------------------------- */
+
+export async function adminSignIn(password: string) {
+  const { data, error } = await adminSupabase.auth.signInWithPassword({ email: ADMIN_EMAIL, password });
+  if (error) throw new Error('auth.wrongCredentials');
+  return data;
+}
+
+export async function adminSession() {
+  const { data } = await adminSupabase.auth.getSession();
+  return data.session;
+}
+
+export async function adminSignOut() {
+  await adminSupabase.auth.signOut();
+}
+
+export async function adminListShops(): Promise<AdminShop[]> {
+  const { data, error } = await adminSupabase.rpc('admin_list_shops');
+  if (error) throw new Error(error.message);
+  return (data || []) as AdminShop[];
+}
+
+export async function adminSetSubscription(shopId: string, months: number, amount: number, status: 'active' | 'suspended') {
+  const { data, error } = await adminSupabase.rpc('admin_set_subscription', {
+    p_shop: shopId,
+    p_months: months,
+    p_amount: amount,
+    p_status: status,
+  });
+  if (error) throw new Error(error.message);
+  return data as { ok: boolean };
+}
+
+export async function adminGeneratePassword(shopId: string, password: string) {
+  const { data, error } = await adminSupabase.rpc('admin_generate_owner_password', {
+    p_shop: shopId,
+    p_password: password,
+  });
+  if (error) throw new Error(error.message);
+  return data as { ok: boolean; error?: string };
+}
+
+export async function adminSendReminder(shopId: string, channel: string, message: string) {
+  const { data, error } = await adminSupabase.rpc('admin_send_reminder', {
+    p_shop: shopId,
+    p_channel: channel,
+    p_message: message,
+  });
+  if (error) throw new Error(error.message);
+  return data as string;
+}
+
+export async function adminPurge(): Promise<number> {
+  const { data, error } = await adminSupabase.rpc('admin_purge_expired');
+  if (error) throw new Error(error.message);
+  return Number(data ?? 0);
+}
+
+export async function listReminders(limit = 50): Promise<PaymentReminder[]> {
+  const { data, error } = await adminSupabase
+    .from('payment_reminders')
+    .select('*, shop:shops(name)')
+    .order('sent_at', { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(error.message);
+  return (data || []) as unknown as PaymentReminder[];
 }
