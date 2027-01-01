@@ -617,6 +617,7 @@ export const en = {
   "admin.subNote": "Every new shop gets 1 month automatically on creation. Change the duration here anytime.",
   "admin.dataNote": "An expired shop's data is kept safe for 90 days, then deleted automatically.",
   "admin.upiId": "Payment UPI ID",
+  "admin.priceFixed": "Plan price is fixed at ₹200",
 } as const;
 
 export type TKey = keyof typeof en;
@@ -1217,6 +1218,7 @@ const hi: Record<TKey, string> = {
   "admin.subNote": "हर नई दुकान को बनते ही 1 महीना अपने आप मिलता है। अवधि यहाँ कभी भी बदलें।",
   "admin.dataNote": "एक्सपायर्ड दुकान का डेटा 90 दिन सुरक्षित रहता है, फिर अपने आप डिलीट हो जाता है।",
   "admin.upiId": "पेमेंट UPI ID",
+  "admin.priceFixed": "प्लान की कीमत तय है — ₹200",
 };
 
 /* ------------------------------------------------------------------ */
@@ -1815,6 +1817,7 @@ const hinglish: Record<TKey, string> = {
   "admin.subNote": "Har nayi dukaan ko bante hi 1 mahina apne aap milta hai. Duration yahan kabhi bhi badlein.",
   "admin.dataNote": "Expired dukaan ka data 90 din safe rehta hai, phir apne aap delete ho jata hai.",
   "admin.upiId": "Payment UPI ID",
+  "admin.priceFixed": "Plan price fix hai — ₹200",
 };
 
 export const dictionaries: Record<Lang, Record<TKey, string>> = { en, hi, hinglish };

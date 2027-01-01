@@ -36,6 +36,8 @@ import type { AdminShop, PaymentReminder } from '../../lib/types';
 import { LogoMark } from '../Logo';
 
 const PLAN_CHOICES = [1, 3, 6, 12];
+/** The plan price is fixed — every activation / deactivation records Rs 200. */
+const PLAN_PRICE = 200;
 
 function randomPassword() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
@@ -69,7 +71,6 @@ export default function Admin() {
   // plan modal
   const [planFor, setPlanFor] = useState<AdminShop | null>(null);
   const [months, setMonths] = useState(1);
-  const [amount, setAmount] = useState('');
 
   // password modal
   const [pwFor, setPwFor] = useState<AdminShop | null>(null);
@@ -155,7 +156,7 @@ export default function Admin() {
     if (!planFor) return;
     setBusy(true);
     try {
-      await adminSetSubscription(planFor.shop_id, months, Number(amount) || 0, 'active');
+      await adminSetSubscription(planFor.shop_id, months, PLAN_PRICE, 'active');
       say(`${planFor.shop_name}: ${months} ${t('admin.months')} ✓`);
       setPlanFor(null);
       await load();
@@ -170,7 +171,7 @@ export default function Admin() {
     if (!window.confirm(`${t('admin.deactivate')} — ${s.shop_name}?`)) return;
     setBusy(true);
     try {
-      await adminSetSubscription(s.shop_id, 0, 0, 'suspended');
+      await adminSetSubscription(s.shop_id, 0, PLAN_PRICE, 'suspended');
       say(`${s.shop_name}: ${t('admin.deactivate')} ✓`);
       await load();
     } catch (err) {
@@ -446,9 +447,12 @@ export default function Admin() {
                         {s.owner_phone ? ` · ${s.owner_phone}` : ''}
                       </p>
                     </div>
-                    <Badge tone={active ? (soon ? 'amber' : 'emerald') : 'rose'}>
-                      {t(`admin.${active ? (soon ? 'expiring' : 'activeShops') : 'expired'}` as Parameters<ReturnType<typeof useI18n>['t']>[0])}
-                    </Badge>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Badge tone="indigo">{inr(PLAN_PRICE)}</Badge>
+                      <Badge tone={active ? (soon ? 'amber' : 'emerald') : 'rose'}>
+                        {t(`admin.${active ? (soon ? 'expiring' : 'activeShops') : 'expired'}` as Parameters<ReturnType<typeof useI18n>['t']>[0])}
+                      </Badge>
+                    </div>
                   </div>
 
                   <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -492,6 +496,9 @@ export default function Admin() {
                       {t('admin.staff')}: <b className="text-slate-700">{s.staff_count}</b>
                     </span>
                     <span>
+                      {t('admin.amount')}: <b className="text-slate-700">{inr(PLAN_PRICE)}</b>
+                    </span>
+                    <span>
                       {t('admin.lastReminder')}: <b className="text-slate-700">{s.last_reminder_at ? fmtDate(s.last_reminder_at, lang) : t('admin.never')}</b>
                     </span>
                   </div>
@@ -502,7 +509,6 @@ export default function Admin() {
                       onClick={() => {
                         setPlanFor(s);
                         setMonths(Math.max(s.plan_months || 1, 1));
-                        setAmount(String(s.amount || ''));
                       }}
                     >
                       <CalendarClock className="h-3.5 w-3.5" />
@@ -596,8 +602,8 @@ export default function Admin() {
               ))}
             </div>
           </Field>
-          <Field label={t('admin.amount')}>
-            <Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="499" />
+          <Field label={t('admin.amount')} hint={t('admin.priceFixed')}>
+            <Input type="number" value={PLAN_PRICE} readOnly className="bg-slate-50 font-extrabold text-slate-700" />
           </Field>
           {planFor && (
             <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">
