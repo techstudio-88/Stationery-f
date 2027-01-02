@@ -11,6 +11,7 @@ import {
   Trash2,
   Truck,
   X,
+  ScanLine,
 } from 'lucide-react';
 import {
   Badge,
@@ -27,6 +28,8 @@ import {
   cn,
 } from '../ui';
 import { QrUpload, UpiPay } from '../UpiPay';
+import Scanner from '../Scanner';
+import ScanDetect from '../ScanDetect';
 import { useApp } from '../../lib/app-context';
 import { useI18n } from '../../lib/i18n';
 import {
@@ -89,6 +92,11 @@ export default function Purchases() {
   const [draftQty, setDraftQty] = useState('1');
   const [draftCost, setDraftCost] = useState('');
 
+  /* scan a code while building a purchase: find it, or identify it and create the product */
+  const [scanOpen, setScanOpen] = useState(false);
+  const [detectCode, setDetectCode] = useState('');
+  const [detectOpen, setDetectOpen] = useState(false);
+
   // view purchase
   const [viewPur, setViewPur] = useState<Purchase | null>(null);
   const [viewItems, setViewItems] = useState<PurchaseItem[]>([]);
@@ -128,6 +136,40 @@ export default function Purchases() {
   const paidNum = paid === '' ? 0 : Math.max(Number(paid) || 0, 0);
   const due = Math.max(grand - paidNum, 0);
   const status: 'received' | 'partial' | 'pending' = paid === '' ? 'pending' : due <= 0 ? 'received' : 'partial';
+
+  /** scan handler inside the purchase bill */
+  const onScanPurchase = useCallback(
+    (code: string) => {
+      const clean = code.trim();
+      const hit = products.find(
+        (p) => (p.barcode || '').trim().toLowerCase() === clean.toLowerCase() || (p.sku || '').trim().toLowerCase() === clean.toLowerCase()
+      );
+      if (hit) {
+        setDraftProduct(hit.id);
+        setDraftCost(String(hit.purchase_price));
+        toast(t('det.matched', { name: hit.name }), 'info');
+        return;
+      }
+      setDetectCode(clean);
+      setDetectOpen(true);
+    },
+    [products, t, toast]
+  );
+
+  /** ScanDetect created the product — select it as the draft line */
+  const onPurchaseDetected = async (productId: string) => {
+    try {
+      const fresh = (await listProducts(shop.id)).find((p) => p.id === productId);
+      if (fresh) {
+        setProducts((prev) => [...prev, fresh]);
+        setDraftProduct(fresh.id);
+        setDraftCost(String(fresh.purchase_price || ''));
+        toast(t('det.saved', { name: fresh.name }), 'info');
+      }
+    } catch {
+      /* next load picks it up */
+    }
+  };
 
   const addLine = () => {
     const p = products.find((x) => x.id === draftProduct);
@@ -480,6 +522,13 @@ export default function Purchases() {
           {/* item builder */}
           <div className="rounded-2xl bg-slate-50 p-3">
             <p className="mb-2 text-xs font-bold tracking-wide text-slate-500 uppercase">{t('pur.items')}</p>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-400">{t('pur.scanHint')}</p>
+              <Button type="button" variant="secondary" size="sm" onClick={() => setScanOpen(true)}>
+                <ScanLine className="h-4 w-4" />
+                {t('det.scan')}
+              </Button>
+            </div>
             <div className="grid gap-2 sm:grid-cols-[1fr_90px_110px_auto]">
               <Select
                 value={draftProduct}
@@ -592,6 +641,9 @@ export default function Purchases() {
           </div>
         )}
       </Modal>
+
+      <Scanner open={scanOpen} onClose={() => setScanOpen(false)} onDetected={onScanPurchase} />
+      <ScanDetect open={detectOpen} code={detectCode} onClose={() => setDetectOpen(false)} onSaved={onPurchaseDetected} />
 
       {/* --------------------------- supplier modal ------------------------ */}
       <Modal

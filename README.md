@@ -30,6 +30,7 @@ Built with **Next.js 15 (App Router) + React 19 + Tailwind CSS 4 + Supabase** (A
 | **Kits & book sets** | "Class 5 set" style bundles — one tap adds every product, kit price split across lines |
 | **Returns & exchange** | Sales → *Return*: pick items + qty, refund in cash / adjust udhaar / exchange; stock goes back, over-return is blocked server-side |
 | **Quotation** | POS prints a rate quotation (no invoice number, no stock movement) |
+| **Scan → product** | Scan any barcode and the app identifies it (Open Food Facts / Open Products Facts / GS1 prefix via `/api/lookup`), pre-fills name, brand, pack size, photo, HSN, GST and unit; one tap saves it as a product. Works in POS, Inventory and while entering a supplier's purchase. Whatever you confirm is cached per shop (`scan_cache`), so the next scan is instant and works offline |
 | **HSN & GST** | HSN per product, HSN-wise GST summary, GSTR-1 CSV export, "missing HSN" warning |
 | **Offline billing** | PWA (manifest + service worker); bills queued in `localStorage` when the network drops and replayed automatically on reconnect |
 | **Counter UX** | Continuous camera scanning, USB barcode + Enter in search, grid/list view, held bills persisted in Postgres, negative stock allowed, ₹100/200/500 note buttons, UPI QR on the bill, keyboard shortcuts (`F2` search, `Ctrl+Enter` complete) |
@@ -100,11 +101,12 @@ existing shop as staff with the owner's 6-letter invite code (*Staff join* tab).
 | `set_staff_status(profile, role, active)` | Owner-only role/activation change, syncs employee row |
 | `daily_sales(from, to)` / `top_products(from, to, limit)` | Report aggregates |
 
-**Later tables:** `held_bills`, `sale_returns`, `kits`, `shop_archive` (service-role only).
+**Later tables:** `held_bills`, `sale_returns`, `kits`, `scan_cache`, `shop_archive` (service-role only).
 
 **Migrations live in `supabase/migrations/`** — `001_counter_upgrades.sql` (columns, tables, RLS)
 and `002_rpc_rules.sql` (`create_sale`, `create_return`, `purge_expired_shops_internal`,
-`admin_archive_*`). Both are idempotent and mirror exactly what is applied on the live project.
+`admin_archive_*`) and `003_scan_cache.sql` (the "remember what this code is" table). All are
+idempotent and mirror exactly what is applied on the live project.
 
 **Invoices** are numbered `<prefix>-YYMMDD-<seq>` from a shared sequence; prices are GST-inclusive
 and tax is extracted per line (`line × gst / (100 + gst)`).
@@ -119,7 +121,11 @@ and tax is extracted per line (`line × gst / (100 + gst)`).
 ## 📁 Project layout
 
 ```
-app/                 Next.js entry (layout, globals.css, page, icon)
+app/
+  api/lookup/        server route: barcode → product details (Open Food Facts,
+                     Open Products Facts, GS1 country prefix, optional UPCitemdb)
+                     cached at the edge for a day
+  layout.tsx, globals.css, page, icon
 components/
   App.tsx            boot → splash → auth → app state machine
   AppShell.tsx       sidebar / topbar / role-aware navigation

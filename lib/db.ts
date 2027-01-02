@@ -250,12 +250,15 @@ export async function saveProduct(shopId: string, p: Partial<Product> & { name: 
   if (p.id) {
     const { error } = await supabase.from('products').update(payload).eq('id', p.id);
     okVoid({ error });
-  } else {
-    const { error } = await supabase
-      .from('products')
-      .insert({ ...payload, stock: Number(p.stock ?? 0) });
-    okVoid({ error });
+    return p.id;
   }
+  const { data, error } = await supabase
+    .from('products')
+    .insert({ ...payload, stock: Number(p.stock ?? 0) })
+    .select('id')
+    .single();
+  okVoid({ error });
+  return (data as { id: string } | null)?.id ?? '';
 }
 
 export async function deleteProduct(id: string) {
