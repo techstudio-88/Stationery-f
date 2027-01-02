@@ -104,6 +104,8 @@ function normalizeOff(raw: Json, source: string, code: string) {
     found: !!name,
     code,
     name: name ?? null,
+    name_hi: num(raw.product_name_hi) || num(raw.product_name_bn) || null,
+    name_hinglish: null,
     brand: num(raw.brands),
     quantity: num(raw.quantity) || num(raw.serving_size),
     image: num(raw.image_front_url) || num(raw.image_url) || num(raw.image_front_small_url) || null,

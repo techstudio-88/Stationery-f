@@ -16,6 +16,8 @@ export interface LookupResult {
   found: boolean;
   code: string;
   name?: string | null;
+  name_hi?: string | null;
+  name_hinglish?: string | null;
   brand?: string | null;
   quantity?: string | null;
   image?: string | null;

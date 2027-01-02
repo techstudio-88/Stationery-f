@@ -6,6 +6,7 @@ import { Badge, Button, Field, Input, Modal, Select } from './ui';
 import { useApp } from '../lib/app-context';
 import { useI18n } from '../lib/i18n';
 import { lookupCode, rememberCode, type LookupResult } from '../lib/lookup';
+import { namesFromLatin } from '../lib/translit';
 import { saveProduct } from '../lib/db';
 
 /**
@@ -39,6 +40,8 @@ export default function ScanDetect({
   const [res, setRes] = useState<LookupResult | null>(null);
 
   const [name, setName] = useState('');
+  const [nameHi, setNameHi] = useState('');
+  const [nameHinglish, setNameHinglish] = useState('');
   const [brand, setBrand] = useState('');
   const [quantity, setQuantity] = useState('');
   const [image, setImage] = useState('');
@@ -48,12 +51,24 @@ export default function ScanDetect({
   const [isService, setIsService] = useState(false);
   const [category, setCategory] = useState('');
 
+  /** which boxes were pre-filled by the scan — highlighted, and cleared as soon as you type */
+  const [auto, setAuto] = useState<Record<string, boolean>>({});
+  const autoCls = (f: string) => (auto[f] ? 'bg-amber-50 ring-2 ring-amber-300 focus:ring-amber-400' : '');
+  const clearAuto = (f: string) => setAuto((a) => (a[f] ? { ...a, [f]: false } : a));
+  const chip = (f: string) =>
+    auto[f] ? (
+      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-black tracking-wide text-amber-700 uppercase">auto</span>
+    ) : null;
+
   useEffect(() => {
     if (!open || !code) return;
     let alive = true;
     setLooking(true);
     setRes(null);
     setName('');
+    setNameHi('');
+    setNameHinglish('');
+    setAuto({});
     setBrand('');
     setQuantity('');
     setImage('');
@@ -66,13 +81,41 @@ export default function ScanDetect({
       const out = await lookupCode(shop.id, code);
       if (!alive) return;
       setRes(out);
-      if (out.name) setName(out.name);
-      setBrand(out.brand || '');
-      setQuantity(out.quantity || '');
-      setImage(out.image || '');
-      setHsn(out.hsn || '');
-      if (out.gst_percent != null) setGst(String(out.gst_percent));
-      setCategory(out.category || '');
+      const filled: Record<string, boolean> = {};
+      if (out.name) {
+        const names = namesFromLatin(out.name, out.name_hi);
+        setName(names.name);
+        setNameHi(names.name_hi);
+        setNameHinglish(names.name_hinglish);
+        filled.name = true;
+        filled.name_hi = true;
+        filled.name_hinglish = true;
+      }
+      if (out.brand) {
+        setBrand(out.brand);
+        filled.brand = true;
+      }
+      if (out.quantity) {
+        setQuantity(out.quantity);
+        filled.quantity = true;
+      }
+      if (out.image) {
+        setImage(out.image);
+        filled.image = true;
+      }
+      if (out.hsn) {
+        setHsn(out.hsn);
+        filled.hsn = true;
+      }
+      if (out.gst_percent != null) {
+        setGst(String(out.gst_percent));
+        filled.gst = true;
+      }
+      if (out.category) {
+        setCategory(out.category);
+        filled.category = true;
+      }
+      setAuto(filled);
       setLooking(false);
     })();
     return () => {
@@ -97,6 +140,8 @@ export default function ScanDetect({
     try {
       const id = await saveProduct(shop.id, {
         name: name.trim(),
+        name_hi: nameHi.trim() || null,
+        name_hinglish: nameHinglish.trim() || null,
         sku: null,
         barcode: code.trim(),
         image_url: image.trim() || null,
@@ -216,23 +261,142 @@ export default function ScanDetect({
             </div>
           )}
 
-          <Field label={t('inv.productName')} required>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('det.namePlaceholder')} />
+          {Object.values(auto).some(Boolean) && (
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
+              {t('det.autoLegend')}
+            </p>
+          )}
+          <Field
+            label={
+              <>
+                {t('inv.productName')}
+                {chip('name')}
+              </>
+            }
+            required
+          >
+            <Input
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                clearAuto('name');
+              }}
+              className={autoCls('name')}
+              placeholder={t('det.namePlaceholder')}
+            />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={t('det.brand')}>
-              <Input value={brand} onChange={(e) => setBrand(e.target.value)} />
+            <Field
+              label={
+                <>
+                  {t('inv.productNameHi')}
+                  {chip('name_hi')}
+                </>
+              }
+            >
+              <Input
+                value={nameHi}
+                onChange={(e) => {
+                  setNameHi(e.target.value);
+                  clearAuto('name_hi');
+                }}
+                className={autoCls('name_hi')}
+              />
             </Field>
-            <Field label={t('det.quantity')}>
-              <Input value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="500 ml / 12 pcs" />
+            <Field
+              label={
+                <>
+                  {t('inv.productNameHinglish')}
+                  {chip('name_hinglish')}
+                </>
+              }
+            >
+              <Input
+                value={nameHinglish}
+                onChange={(e) => {
+                  setNameHinglish(e.target.value);
+                  clearAuto('name_hinglish');
+                }}
+                className={autoCls('name_hinglish')}
+              />
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={t('inv.hsn')} hint={res?.tax_guess ? t('det.guess') : undefined}>
-              <Input value={hsn} onChange={(e) => setHsn(e.target.value)} placeholder="9608" />
+            <Field
+              label={
+                <>
+                  {t('det.brand')}
+                  {chip('brand')}
+                </>
+              }
+            >
+              <Input
+                value={brand}
+                onChange={(e) => {
+                  setBrand(e.target.value);
+                  clearAuto('brand');
+                }}
+                className={autoCls('brand')}
+              />
             </Field>
-            <Field label={t('inv.gst')} hint={res?.tax_guess ? t('det.guess') : undefined}>
-              <Input type="number" step="0.01" value={gst} onChange={(e) => setGst(e.target.value)} />
+            <Field
+              label={
+                <>
+                  {t('det.quantity')}
+                  {chip('quantity')}
+                </>
+              }
+            >
+              <Input
+                value={quantity}
+                onChange={(e) => {
+                  setQuantity(e.target.value);
+                  clearAuto('quantity');
+                }}
+                className={autoCls('quantity')}
+                placeholder="500 ml / 12 pcs"
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field
+              label={
+                <>
+                  {t('inv.hsn')}
+                  {chip('hsn')}
+                </>
+              }
+              hint={res?.tax_guess ? t('det.guess') : undefined}
+            >
+              <Input
+                value={hsn}
+                onChange={(e) => {
+                  setHsn(e.target.value);
+                  clearAuto('hsn');
+                }}
+                className={autoCls('hsn')}
+                placeholder="9608"
+              />
+            </Field>
+            <Field
+              label={
+                <>
+                  {t('inv.gst')}
+                  {chip('gst')}
+                </>
+              }
+              hint={res?.tax_guess ? t('det.guess') : undefined}
+            >
+              <Input
+                type="number"
+                step="0.01"
+                value={gst}
+                onChange={(e) => {
+                  setGst(e.target.value);
+                  clearAuto('gst');
+                }}
+                className={autoCls('gst')}
+              />
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -245,8 +409,23 @@ export default function ScanDetect({
                 ))}
               </Select>
             </Field>
-            <Field label={t('inv.category')}>
-              <Input value={category} onChange={(e) => setCategory(e.target.value)} placeholder={t('det.categoryPlaceholder')} />
+            <Field
+              label={
+                <>
+                  {t('inv.category')}
+                  {chip('category')}
+                </>
+              }
+            >
+              <Input
+                value={category}
+                onChange={(e) => {
+                  setCategory(e.target.value);
+                  clearAuto('category');
+                }}
+                className={autoCls('category')}
+                placeholder={t('det.categoryPlaceholder')}
+              />
             </Field>
           </div>
           <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
