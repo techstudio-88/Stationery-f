@@ -1,5 +1,5 @@
 import type { Rack, Shop } from './types';
-import { receiptLabels } from './receipt-print';
+import { printReceiptHtml, receiptLabels } from './receipt-print';
 
 /**
  * Rack labels: one sticker per shelf, with a real Code-128 barcode of the rack
@@ -73,15 +73,11 @@ export function printRackLabels(shop: Shop, racks: Rack[]): boolean {
     <button class="alt" onclick="window.close()">Close</button>
   </div>
   <div class="sheet">${cards}</div>
-  <script>setTimeout(function () { try { window.print(); } catch (e) {} }, 600);</script>
 </body></html>`;
 
-  const w = window.open('', '_blank', 'width=860,height=900');
-  if (!w) return false;
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
-  return true;
+  // shared printer: hidden iframe first (works on phones and in-app browsers),
+  // new tab as the fallback
+  return printReceiptHtml(html);
 }
 
 /** tiny helper kept here so the label print can reuse the receipt label bag */

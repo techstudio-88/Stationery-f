@@ -52,7 +52,7 @@ import { inr, num } from '../../lib/format';
 import { upiUri } from '../UpiPay';
 import { lookupCode } from '../../lib/lookup';
 import { namesFromLatin } from '../../lib/translit';
-import { printReceiptHtml, quotationHtml, receiptLabels } from '../../lib/receipt-print';
+import { getAutoPrint, printReceiptHtml, quotationHtml, receiptLabels } from '../../lib/receipt-print';
 import type { Category, Customer, HeldBillRow, Kit, Payment, PriceTier, Product, Rack, Sale, SaleItem } from '../../lib/types';
 
 /* offline sale queue: bills are kept on the phone and replayed when the net returns */
@@ -367,22 +367,33 @@ export default function Pos() {
     [products, tier, priceOf, t]
   );
 
-  /** Enter in the search box adds the exact barcode/sku match, else the first hit
-   *  — this is what makes a USB barcode scanner work (it types the code + Enter). */
+  /** Resolve a code (typed or scanned) to a product and put it on the bill.
+   *  Exact barcode / SKU wins; `firstHit` also accepts the top search result,
+   *  which is what makes a USB scanner + Enter work from the search box. */
+  const addCodeToCart = useCallback(
+    (raw: string, firstHit = false) => {
+      const q = raw.trim().toLowerCase();
+      if (!q) return false;
+      const exact = products.find(
+        (p) => (p.barcode || '').trim().toLowerCase() === q || (p.sku || '').trim().toLowerCase() === q
+      );
+      const hit = exact || (firstHit ? filtered[0] : products.find((p) => p.name.toLowerCase().includes(q)));
+      if (hit) {
+        addToCart(hit);
+        setSearch('');
+        toast(`${tp(hit)} ✓`, 'info');
+        searchRef.current?.focus();
+        return true;
+      }
+      return false;
+    },
+    [products, filtered, addToCart, tp]
+  );
+
+  /** Enter in the search box adds the exact barcode/sku match, else the first hit. */
   const addFromSearch = useCallback(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return;
-    const exact = products.find(
-      (p) => (p.barcode || '').toLowerCase() === q || (p.sku || '').toLowerCase() === q
-    );
-    const hit = exact || filtered[0];
-    if (hit) {
-      addToCart(hit);
-      setSearch('');
-      toast(`${tp(hit)} ✓`, 'info');
-    }
-    searchRef.current?.focus();
-  }, [search, products, filtered, addToCart, tp]);
+    addCodeToCart(search, true);
+  }, [search, addCodeToCart]);
 
   /* --------------------- camera barcode scanning ------------------- */
   const handleDetected = useCallback(
@@ -418,6 +429,62 @@ export default function Pos() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [products, toast, t, tier, priceOf, quickOpen, quick]
   );
+
+  /* A USB / Bluetooth barcode scanner types the code very fast and sends Enter.
+     If focus happens to sit on a button or on the page itself those keystrokes
+     would be lost, so catch a fast burst anywhere and treat it like a scan. */
+  const usbRef = useRef({ buf: '', at: 0 });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      const el = document.activeElement as HTMLElement | null;
+      const typing =
+        !!el &&
+        (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+      const now = Date.now();
+      if (e.key === 'Enter') {
+        const code = usbRef.current.buf;
+        const fast = now - usbRef.current.at < 500;
+        usbRef.current = { buf: '', at: 0 };
+        if (typing || !fast || code.trim().length < 5) return;
+        e.preventDefault();
+        handleDetected(code);
+        return;
+      }
+      if (e.key.length !== 1) return;
+      if (typing) {
+        usbRef.current = { buf: '', at: 0 };
+        return;
+      }
+      const buf = now - usbRef.current.at > 500 ? '' : usbRef.current.buf;
+      usbRef.current = { buf: buf + e.key, at: now };
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handleDetected]);
+
+  /* desktop / laptop: put the cursor in the search box so a USB scanner works
+     the moment the page opens (skipped on touch screens — no popping keyboard) */
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+    const id = window.setTimeout(() => {
+      if (!scanOpen && !quickOpen && !detectOpen) searchRef.current?.focus();
+    }, 500);
+    return () => window.clearTimeout(id);
+  }, [scanOpen, quickOpen, detectOpen]);
+
+  /* auto-print the bill when the shopkeeper switched it on in Settings */
+  useEffect(() => {
+    if (!receipt || !getAutoPrint()) return;
+    const id = window.setTimeout(() => {
+      try {
+        window.print();
+      } catch {
+        /* ignore */
+      }
+    }, 900);
+    return () => window.clearTimeout(id);
+  }, [receipt]);
 
   /** the detect modal saved a brand-new product — pull it in and put it on the bill */
   const onDetectedSaved = async (productId: string, result: { name?: string | null; hsn?: string | null; gst_percent?: number | null }) => {
