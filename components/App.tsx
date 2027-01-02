@@ -12,6 +12,7 @@ import LockScreen from './LockScreen';
 import { AppProvider } from '../lib/app-context';
 import { LogoMark } from './Logo';
 import Pwa from './Pwa';
+import ErrorBoundary from './ErrorBoundary';
 
 const INTRO_KEY = 'kk_intro_seen';
 
@@ -169,8 +170,10 @@ function Root() {
 export default function App() {
   return (
     <I18nProvider>
-      <Pwa />
-      <Root />
+      <ErrorBoundary>
+        <Pwa />
+        <Root />
+      </ErrorBoundary>
     </I18nProvider>
   );
 }

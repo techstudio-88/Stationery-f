@@ -1,6 +1,6 @@
 /* KalamKosh service worker — app shell cache so the app opens without network.
    Data always comes from Supabase; only the shell is cached. */
-const CACHE = 'kk-shell-v1';
+const CACHE = 'kk-shell-v3';
 const SHELL = ['/', '/icon.svg', '/manifest.json'];
 
 self.addEventListener('install', (e) => {
@@ -23,13 +23,19 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // never cache Supabase / third parties
   if (url.pathname.startsWith('/_next/static') || url.pathname === '/icon.svg' || url.pathname === '/manifest.json') {
-    // static assets: cache first
+    // Hashed build assets change on every deploy, so try the network first and
+    // only fall back to the cache when offline — a stale chunk must never be
+    // served for a fresh page (that is what used to white-screen after a deploy).
     event.respondWith(
-      caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => undefined);
-        return res;
-      }))
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => undefined);
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((hit) => hit || Response.error()))
     );
     return;
   }
@@ -42,7 +48,10 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE).then((c) => c.put('/', copy)).catch(() => undefined);
           return res;
         })
-        .catch(() => caches.match('/').then((hit) => hit || caches.match(req)))
+        .catch(async () => {
+          const hit = (await caches.match('/')) || (await caches.match(req));
+          return hit || new Response('<h1>Offline</h1>', { status: 503, headers: { 'content-type': 'text/html' } });
+        })
     );
   }
 });

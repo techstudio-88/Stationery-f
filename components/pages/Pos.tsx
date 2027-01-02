@@ -27,8 +27,11 @@ import {
 } from 'lucide-react';
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, cn } from '../ui';
 import { ReceiptModal } from '../Receipt';
-import Scanner from '../Scanner';
-import ScanDetect from '../ScanDetect';
+import dynamic from 'next/dynamic';
+
+/** camera scanner + "what is this code?" — loaded on demand, never blocks the counter */
+const Scanner = dynamic(() => import('../Scanner'), { ssr: false });
+const ScanDetect = dynamic(() => import('../ScanDetect'), { ssr: false });
 import { ImageUpload } from '../ImageUpload';
 import { useApp } from '../../lib/app-context';
 import { useI18n, type TKey } from '../../lib/i18n';
@@ -86,13 +89,14 @@ export default function Pos() {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const selCustomer = customers.find((c) => c.id === customerId) || null;
 
   const [search, setSearch] = useState('');
   const [catId, setCatId] = useState('all');
 
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customerId, setCustomerId] = useState('');
+  /** the selected customer, resolved once so the credit-limit warning can use it */
+  const selCustomer = customers.find((c) => c.id === customerId) || null;
   const [discount, setDiscount] = useState('0');
   const [paid, setPaid] = useState('');
   const [mode, setMode] = useState<PayMode>('cash');
