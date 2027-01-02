@@ -10,6 +10,7 @@ import {
   Languages,
   LogOut,
   Play,
+  Printer,
   RefreshCw,
   RotateCcw,
   Save,
@@ -21,6 +22,7 @@ import { useApp } from '../../lib/app-context';
 import { useI18n, LANG_SHORT } from '../../lib/i18n';
 import { backupAll, listActivity, regenerateInviteCode, resetDemoData, signOut, updateShop } from '../../lib/db';
 import { downloadFile, fmtDateTime, todayISO } from '../../lib/format';
+import { getAutoPrint, setAutoPrint } from '../../lib/receipt-print';
 import type { ActivityLog, Lang } from '../../lib/types';
 
 export default function SettingsPage() {
@@ -42,6 +44,12 @@ export default function SettingsPage() {
     receipt_paper: shop.receipt_paper || '80mm',
   });
   const [saving, setSaving] = useState(false);
+
+  const [autoPrint, setAutoPrintState] = useState(false);
+
+  useEffect(() => {
+    setAutoPrintState(getAutoPrint());
+  }, []);
 
   const [activity, setActivity] = useState<ActivityLog[]>([]);
   const [actLoading, setActLoading] = useState(false);
@@ -275,6 +283,31 @@ export default function SettingsPage() {
               <p className="mt-2 text-xs leading-relaxed text-slate-400">{t('team.inviteDesc')}</p>
             </Card>
           )}
+
+          {/* print */}
+          <Card className="p-5">
+            <SectionTitle
+              title={
+                <span className="flex items-center gap-2">
+                  <Printer className="h-4 w-4 text-indigo-600" />
+                  {t('set.autoPrint')}
+                </span>
+              }
+            />
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+              <input
+                type="checkbox"
+                checked={autoPrint}
+                onChange={(e) => {
+                  setAutoPrintState(e.target.checked);
+                  setAutoPrint(e.target.checked);
+                  toast(e.target.checked ? t('set.autoPrintOn') : t('set.autoPrintOff'), 'info');
+                }}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
+              />
+              <span className="text-xs leading-relaxed text-slate-600">{t('set.autoPrintHint')}</span>
+            </label>
+          </Card>
 
           {/* account */}
           <Card className="p-5">

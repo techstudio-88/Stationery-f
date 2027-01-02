@@ -175,10 +175,6 @@ export function receiptHtml(shop: Shop, sale: Sale, items: SaleItem[], L: Receip
       <small>${esc(shop.name)} · ${esc(fmtDate(sale.created_at, lang))}</small>
     </div>
   </div>
-  <script>
-    // auto-open the print dialog shortly after load (mobile browsers may block it — the button above still works)
-    setTimeout(function () { try { window.print(); } catch (e) {} }, 600);
-  </script>
 </body>
 </html>`;
 }
@@ -208,43 +204,104 @@ export function receiptText(shop: Shop, sale: Sale, items: SaleItem[], L: Receip
   return lines.join('\n');
 }
 
-/** Open a print window; falls back to a hidden iframe when popups are blocked. */
+/**
+ * Print inside a hidden iframe that lives in this page.
+ *
+ * This is the reliable path on every browser we care about (Chrome desktop +
+ * Android, Safari iOS, Edge, Firefox) and — unlike `window.open()` — it is not
+ * blocked by popup blockers, so it also works inside WhatsApp / Instagram's
+ * in-app browser. The iframe is sized off-screen so the print engine lays the
+ * bill out at paper width instead of clipping it to 0×0.
+ */
+function printInIframe(html: string): boolean {
+  try {
+    document.getElementById('kk-print-frame')?.remove();
+    const frame = document.createElement('iframe');
+    frame.id = 'kk-print-frame';
+    frame.setAttribute('aria-hidden', 'true');
+    frame.setAttribute('tabindex', '-1');
+    frame.style.cssText =
+      'position:fixed;left:-9999px;top:0;width:420px;height:720px;border:0;pointer-events:none;';
+    document.body.appendChild(frame);
+    const win = frame.contentWindow;
+    const doc = win?.document;
+    if (!win || !doc) {
+      frame.remove();
+      return false;
+    }
+    doc.open();
+    doc.write(html);
+    doc.close();
+    let fired = false;
+    const go = () => {
+      if (fired) return;
+      fired = true;
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        /* the user can still use the print button inside the bill */
+      }
+    };
+    // fonts / inline styles need a beat before the print engine snapshots them
+    setTimeout(go, 500);
+    frame.addEventListener('load', () => setTimeout(go, 300), { once: true });
+    setTimeout(() => frame.remove(), 120000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Print a self-contained HTML bill.
+ *
+ * Order: hidden iframe (best, no popups) → new tab (last resort, user presses
+ * Print there) → false, so the caller can fall back to `window.print()` on the
+ * page itself.
+ */
 export function printReceiptHtml(html: string): boolean {
+  if (typeof document === 'undefined') return false;
+  if (printInIframe(html)) return true;
   try {
     const w = window.open('', '_blank', 'width=420,height=680');
-    if (w) {
-      w.document.open();
-      w.document.write(html);
-      w.document.close();
-      w.focus();
-      return true;
-    }
+    if (!w) return false;
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+    w.focus();
+    setTimeout(() => {
+      try {
+        w.print();
+      } catch {
+        /* ignore */
+      }
+    }, 600);
+    return true;
   } catch {
-    /* fall through to iframe */
+    return false;
   }
+}
+
+/* --------------------- auto-print preference (per device) --------------------- */
+
+const AUTOPRINT_KEY = 'kk_autoprint';
+
+/** "sale ke baad bill apne aap print ho" — stored on the device, not the shop. */
+export function getAutoPrint(): boolean {
   try {
-    const iframe = document.createElement('iframe');
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
-    document.body.appendChild(iframe);
-    const doc = iframe.contentWindow?.document;
-    if (doc) {
-      doc.open();
-      doc.write(html);
-      doc.close();
-      iframe.contentWindow?.focus();
-      setTimeout(() => {
-        try {
-          iframe.contentWindow?.print();
-        } catch {
-          /* ignore */
-        }
-      }, 600);
-    }
-    setTimeout(() => iframe.remove(), 90000);
+    return window.localStorage.getItem(AUTOPRINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setAutoPrint(on: boolean): void {
+  try {
+    window.localStorage.setItem(AUTOPRINT_KEY, on ? '1' : '0');
   } catch {
     /* ignore */
   }
-  return false;
 }
 
 export function downloadReceiptHtml(invoiceNo: string, html: string) {
@@ -341,7 +398,6 @@ export function quotationHtml(
     </div>
     <div class="ft">${esc(shop.invoice_footer || L.thankYou)}</div>
   </div>
-  <script>setTimeout(function () { try { window.print(); } catch (e) {} }, 600);</script>
 </body>
 </html>`;
 }

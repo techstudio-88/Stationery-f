@@ -58,14 +58,24 @@ export async function lookupCode(
     /* offline — fall through to the API */
   }
 
+  // A lookup that hangs (weak shop wifi, captive portal) must not leave the
+  // scanner dialog spinning forever — 6s is plenty, then we fall back to typing.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
+  if (signal) {
+    if (signal.aborted) ctrl.abort();
+    else signal.addEventListener('abort', () => ctrl.abort(), { once: true });
+  }
   try {
-    const res = await fetch(`/api/lookup?code=${encodeURIComponent(clean)}`, { signal });
+    const res = await fetch(`/api/lookup?code=${encodeURIComponent(clean)}`, { signal: ctrl.signal });
     if (res.ok) {
       const body = (await res.json()) as LookupResult;
       return { ...body, code: clean };
     }
   } catch {
-    /* offline or blocked */
+    /* offline, blocked or timed out */
+  } finally {
+    clearTimeout(timer);
   }
   return { ...EMPTY, code: clean };
 }
