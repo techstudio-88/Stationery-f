@@ -201,14 +201,14 @@ body {
   }
 }
 /* ---------- extra motion: pages, modals, stagger, pulses ---------- */
+/* opacity-only on purpose: a transform here would create a containing block and break
+   `position: fixed` for every modal / bottom bar inside the page */
 @keyframes kk-page-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 .kk-page-in {
