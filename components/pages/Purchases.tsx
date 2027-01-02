@@ -28,8 +28,10 @@ import {
   cn,
 } from '../ui';
 import { QrUpload, UpiPay } from '../UpiPay';
-import Scanner from '../Scanner';
-import ScanDetect from '../ScanDetect';
+import dynamic from 'next/dynamic';
+
+const Scanner = dynamic(() => import('../Scanner'), { ssr: false });
+const ScanDetect = dynamic(() => import('../ScanDetect'), { ssr: false });
 import { useApp } from '../../lib/app-context';
 import { useI18n } from '../../lib/i18n';
 import {

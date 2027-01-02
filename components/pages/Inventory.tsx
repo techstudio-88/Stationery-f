@@ -31,7 +31,9 @@ import {
   cn,
 } from '../ui';
 import { ImageUpload } from '../ImageUpload';
-import Scanner from '../Scanner';
+import dynamic from 'next/dynamic';
+
+const Scanner = dynamic(() => import('../Scanner'), { ssr: false });
 import { useApp } from '../../lib/app-context';
 import { useI18n } from '../../lib/i18n';
 import {
