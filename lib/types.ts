@@ -59,6 +59,17 @@ export interface Payment {
   amount: number;
 }
 
+export interface Rack {
+  id: string;
+  shop_id: string;
+  code: string;
+  name: string | null;
+  zone: string | null;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+}
+
 export interface Product {
   id: string;
   shop_id: string;
@@ -70,6 +81,7 @@ export interface Product {
   image_url: string | null;
   hsn: string | null;
   is_service: boolean;
+  rack_id: string | null;
   category_id: string | null;
   supplier_id: string | null;
   unit: string;

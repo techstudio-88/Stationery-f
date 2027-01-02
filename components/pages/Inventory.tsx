@@ -7,6 +7,7 @@ import {
   Boxes,
   FileSpreadsheet,
   History,
+  ImagePlus,
   Layers,
   Package,
   Pencil,
@@ -43,14 +44,16 @@ import {
   listCategories,
   listMovements,
   listProducts,
+  listRacks,
   listSuppliers,
   saveCategory,
   saveProduct,
 } from '../../lib/db';
 import { fmtDateTime, inr, num } from '../../lib/format';
 import { lookupCode } from '../../lib/lookup';
+import { setProductImage } from '../../lib/db';
 import { hasDevanagari, namesFromLatin } from '../../lib/translit';
-import type { Category, Product, StockMovement, Supplier } from '../../lib/types';
+import type { Category, Product, Rack, StockMovement, Supplier } from '../../lib/types';
 
 const UNITS = ['pcs', 'dozens', 'box', 'pack', 'set', 'ream', 'roll', 'kg'] as const;
 const COLORS = ['#6366f1', '#2563eb', '#06b6d4', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#8b5cf6', '#64748b'];
@@ -78,6 +81,7 @@ interface ProductForm {
   min_stock: string;
   hsn: string;
   is_service: boolean;
+  rack_id: string;
   is_active: boolean;
 }
 
@@ -102,6 +106,7 @@ const emptyProduct: ProductForm = {
   min_stock: '5',
   hsn: '',
   is_service: false,
+  rack_id: '',
   is_active: true,
 };
 
@@ -124,6 +129,9 @@ export default function Inventory() {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [racks, setRacks] = useState<Rack[]>([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoProg, setPhotoProg] = useState<{ d: number; t: number } | null>(null);
   const [movements, setMovements] = useState<StockMovement[]>([]);
 
   const [search, setSearch] = useState('');
@@ -164,10 +172,11 @@ export default function Inventory() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [p, c, s] = await Promise.all([listProducts(shop.id), listCategories(shop.id), listSuppliers(shop.id)]);
+      const [p, c, s, r] = await Promise.all([listProducts(shop.id), listCategories(shop.id), listSuppliers(shop.id), listRacks(shop.id)]);
       setProducts(p);
       setCategories(c);
       setSuppliers(s);
+      setRacks(r);
       if (tab === 'movements') setMovements(await listMovements(shop.id, 150));
     } catch (err) {
       toast((err as Error).message, 'error');
@@ -231,6 +240,7 @@ export default function Inventory() {
       min_stock: String(p.min_stock),
       hsn: p.hsn || '',
       is_service: !!p.is_service,
+      rack_id: p.rack_id || '',
       is_active: p.is_active,
     });
     setProductModal(true);
@@ -315,6 +325,7 @@ export default function Inventory() {
         min_stock: Number(pForm.min_stock) || 0,
         hsn: pForm.hsn.trim() || null,
         is_service: pForm.is_service,
+        rack_id: pForm.rack_id || null,
         is_active: pForm.is_active,
       });
       toast(t('inv.productSaved'));
@@ -458,6 +469,43 @@ export default function Inventory() {
     }
   };
 
+  /** one tap: look up a photo for every product that has a barcode and no image yet */
+  const fetchPhotos = async () => {
+    const todo = products.filter((p) => p.is_active && !p.image_url && (p.barcode || '').trim() && !p.is_service);
+    if (!todo.length) {
+      toast(t('det.photosNeedBarcode'), 'info');
+      return;
+    }
+    setPhotoBusy(true);
+    setPhotoProg({ d: 0, t: todo.length });
+    let done = 0;
+    let hit = 0;
+    try {
+      const queue = [...todo];
+      const worker = async () => {
+        while (queue.length) {
+          const p = queue.shift();
+          if (!p) return;
+          const out = await lookupCode(shop.id, p.barcode || '');
+          done += 1;
+          setPhotoProg({ d: done, t: todo.length });
+          if (out.image) {
+            await setProductImage(p.id, out.image);
+            hit += 1;
+            setProducts((prev) => prev.map((x) => (x.id === p.id ? { ...x, image_url: out.image || null } : x)));
+          }
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      toast(hit ? t('det.photosDone', { n: hit }) : t('det.photosNone'), hit ? 'success' : 'info');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setPhotoBusy(false);
+      setPhotoProg(null);
+    }
+  };
+
   const removeProduct = async (p: Product) => {
     if (!window.confirm(`${t('inv.deleteConfirm')}\n\n${p.name}`)) return;
     try {
@@ -560,6 +608,12 @@ export default function Inventory() {
               active={tab}
               onChange={setTab}
             />
+            {tab === 'products' && can('inventory_write') && (
+              <Button variant="secondary" onClick={fetchPhotos} loading={photoBusy}>
+                <ImagePlus className="h-4 w-4" />
+                {photoProg ? `${photoProg.d}/${photoProg.t}` : t('det.fetchPhotos')}
+              </Button>
+            )}
             {tab === 'products' && can('inventory_write') && (
               <Button variant="secondary" onClick={() => setImpOpen(true)}>
                 <FileSpreadsheet className="h-4 w-4" />
@@ -670,6 +724,7 @@ export default function Inventory() {
                             <div className="min-w-0">
                               <p className="max-w-[220px] truncate font-bold text-slate-800">{tp(p)}</p>
                               <p className="text-[11px] text-slate-400">
+                                {p.rack_id ? `${racks.find((r) => r.id === p.rack_id)?.code || '—'} · ` : ''}
                                 {p.sku || '—'}
                                 {p.hsn ? ` · HSN ${p.hsn}` : ''}
                                 {p.is_service ? ` · ${t('pos.service')}` : ''}
@@ -1022,6 +1077,17 @@ export default function Inventory() {
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {tp(c)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('inv.rack')}>
+            <Select value={pForm.rack_id} onChange={(e) => setPForm({ ...pForm, rack_id: e.target.value })}>
+              <option value="">—</option>
+              {racks.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.code}
+                  {r.name ? ` · ${r.name}` : ''}
                 </option>
               ))}
             </Select>
