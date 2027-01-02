@@ -22,6 +22,7 @@ export interface ReceiptLabels {
   thankYou: string;
   walkIn: string;
   mode: string;
+  tier: string;
   print: string;
   printHint: string;
 }
@@ -48,6 +49,7 @@ export function receiptLabels(t: (k: string) => string): ReceiptLabels {
     thankYou: t('receipt.thankYou'),
     walkIn: t('common.walkIn'),
     mode: t('receipt.mode'),
+    tier: t('tier.label'),
     print: t('receipt.printPdf'),
     printHint: t('receipt.printHint'),
   };
@@ -68,7 +70,7 @@ export function receiptHtml(shop: Shop, sale: Sale, items: SaleItem[], L: Receip
       (it) => `<tr>
         <td class="it"><b>${esc(lang === 'hi' ? it.name_hi || it.name : lang === 'hinglish' ? it.name_hinglish || it.name : it.name)}</b>${
           Number(it.gst_percent) > 0 ? ` <span class="gst">GST ${num(it.gst_percent)}%</span>` : ''
-        }</td>
+        }${it.price_tier && it.price_tier !== 'normal' ? ` <span class="gst">[${esc(it.price_tier)}]</span>` : ''}</td>
         <td class="r">${num(it.qty)}</td>
         <td class="r">${inr(it.unit_price)}</td>
         <td class="r"><b>${inr(it.line_total)}</b></td>
@@ -138,6 +140,7 @@ export function receiptHtml(shop: Shop, sale: Sale, items: SaleItem[], L: Receip
       <div class="r"><span class="l">${esc(L.date)}: </span>${esc(fmtDateTime(sale.created_at, lang))}</div>
       <div class="full"><span class="l">${esc(L.billTo)}: </span>${esc(sale.customer_name || L.walkIn)}</div>
       ${sale.cashier?.full_name ? `<div class="full"><span class="l">${esc(L.cashier)}: </span>${esc(sale.cashier.full_name)}</div>` : ''}
+      ${sale.price_tier && sale.price_tier !== 'normal' ? `<div class="full"><span class="l">${esc(L.tier)}: </span>${esc(sale.price_tier)}</div>` : ''}
     </div>
     <table>
       <thead><tr><th>${esc(L.item)}</th><th class="r">${esc(L.qty)}</th><th class="r">${esc(L.rate)}</th><th class="r">${esc(L.amount)}</th></tr></thead>
@@ -148,7 +151,13 @@ export function receiptHtml(shop: Shop, sale: Sale, items: SaleItem[], L: Receip
       ${Number(sale.discount) > 0 ? `<div class="row chg"><span>${esc(L.discount)}</span><b>− ${inr(sale.discount)}</b></div>` : ''}
       <div class="row"><span>${esc(L.tax)}</span><span>${inr(sale.tax_total)}</span></div>
       <div class="grand"><span>${esc(L.grandTotal)}</span><span>${inr(sale.grand_total)}</span></div>
-      <div class="row"><span>${esc(L.paid)} (${esc(modeLabel(sale.payment_mode))})</span><b>${inr(sale.paid_amount)}</b></div>
+      ${
+        sale.payments && sale.payments.length > 1
+          ? sale.payments
+              .map((pm) => `<div class="row"><span>${esc(L.paid)} · ${esc(pm.mode.toUpperCase())}</span><b>${inr(pm.amount)}</b></div>`)
+              .join('')
+          : `<div class="row"><span>${esc(L.paid)} (${esc(modeLabel(sale.payment_mode))})</span><b>${inr(sale.paid_amount)}</b></div>`
+      }
       ${Number(sale.change_amount) > 0 ? `<div class="row chg"><span>${esc(L.change)}</span><b>${inr(sale.change_amount)}</b></div>` : ''}
       ${Number(sale.due_amount) > 0 ? `<div class="row due"><span>${esc(L.due)}</span><b>${inr(sale.due_amount)}</b></div>` : ''}
     </div>
@@ -181,7 +190,9 @@ export function receiptText(shop: Shop, sale: Sale, items: SaleItem[], L: Receip
     `${L.subtotal}: ${inr(sale.subtotal)}`,
     Number(sale.discount) > 0 ? `${L.discount}: -${inr(sale.discount)}` : '',
     `${L.grandTotal}: *${inr(sale.grand_total)}*`,
-    `${L.paid} (${modeLabel(sale.payment_mode)}): ${inr(sale.paid_amount)}`,
+    sale.payments && sale.payments.length > 1
+      ? sale.payments.map((pm) => `${L.paid} · ${pm.mode.toUpperCase()}: ${inr(pm.amount)}`).join('\n')
+      : `${L.paid} (${modeLabel(sale.payment_mode)}): ${inr(sale.paid_amount)}`,
     Number(sale.due_amount) > 0 ? `${L.due}: ${inr(sale.due_amount)}` : '',
     shop.invoice_footer || L.thankYou,
   ].filter(Boolean);

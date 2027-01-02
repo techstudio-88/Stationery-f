@@ -4,7 +4,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Printer, Share2 } from 'lucide-react';
 import { Button, Modal } from './ui';
-import { useI18n } from '../lib/i18n';
+import { useI18n, type TKey } from '../lib/i18n';
 import { fmtDate, fmtDateTime, inr, num } from '../lib/format';
 import {
   downloadReceiptHtml,
@@ -64,6 +64,12 @@ export function Receipt({
             <span className="font-semibold">{sale.cashier.full_name}</span>
           </div>
         )}
+        {sale.price_tier && sale.price_tier !== 'normal' && (
+          <div className="col-span-2">
+            <span className="text-slate-400">{t('tier.label')}: </span>
+            <span className="font-semibold text-indigo-600">{t(`tier.${sale.price_tier}` as TKey)}</span>
+          </div>
+        )}
       </div>
 
       {/* items */}
@@ -83,6 +89,11 @@ export function Receipt({
                 <span className="font-semibold text-slate-800">{tp(it)}</span>
                 {Number(it.gst_percent) > 0 && (
                   <span className="ml-1 text-[9px] text-slate-400">GST {num(it.gst_percent)}%</span>
+                )}
+                {it.price_tier && it.price_tier !== 'normal' && (
+                  <span className="ml-1 rounded bg-indigo-50 px-1 text-[9px] font-bold text-indigo-600">
+                    {t(`tier.${it.price_tier}` as TKey)}
+                  </span>
                 )}
               </td>
               <td className="py-1.5 text-right whitespace-nowrap">{num(it.qty)}</td>
@@ -104,7 +115,15 @@ export function Receipt({
           <span>{t('receipt.grandTotal')}</span>
           <span>{inr(sale.grand_total)}</span>
         </div>
-        <Row label={`${t('receipt.paid')} (${t(modeKey)})`} value={inr(sale.paid_amount)} />
+        {sale.payments && sale.payments.length > 1 ? (
+          <>
+            {sale.payments.map((pm, i) => (
+              <Row key={i} label={`${t('receipt.paidVia')} · ${pm.mode.toUpperCase()}`} value={inr(pm.amount)} />
+            ))}
+          </>
+        ) : (
+          <Row label={`${t('receipt.paid')} (${t(modeKey)})`} value={inr(sale.paid_amount)} />
+        )}
         {Number(sale.change_amount) > 0 && (
           <Row label={t('receipt.change')} value={inr(sale.change_amount)} tone="text-emerald-600" />
         )}

@@ -20,6 +20,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  Select,
   Spinner,
   cn,
 } from '../ui';
@@ -34,7 +35,7 @@ import {
   saveCustomer,
 } from '../../lib/db';
 import { fmtDate, inr } from '../../lib/format';
-import type { Collection, Customer, Sale } from '../../lib/types';
+import type { Collection, Customer, PriceTier, Sale } from '../../lib/types';
 
 interface CustomerForm {
   id: string;
@@ -43,10 +44,20 @@ interface CustomerForm {
   address: string;
   gstin: string;
   credit_limit: string;
+  price_tier: PriceTier;
   notes: string;
 }
 
-const emptyForm: CustomerForm = { id: '', name: '', phone: '', address: '', gstin: '', credit_limit: '0', notes: '' };
+const emptyForm: CustomerForm = {
+  id: '',
+  name: '',
+  phone: '',
+  address: '',
+  gstin: '',
+  credit_limit: '0',
+  price_tier: 'normal',
+  notes: '',
+};
 
 interface LedgerEntry {
   id: string;
@@ -115,6 +126,7 @@ export default function Customers() {
         address: form.address.trim() || null,
         gstin: form.gstin.trim() || null,
         credit_limit: Number(form.credit_limit) || 0,
+        price_tier: form.price_tier,
         notes: form.notes.trim() || null,
       });
       toast(t('cus.customerSaved'));
@@ -308,6 +320,7 @@ export default function Customers() {
                           address: c.address || '',
                           gstin: c.gstin || '',
                           credit_limit: String(c.credit_limit),
+                          price_tier: c.price_tier || 'normal',
                           notes: c.notes || '',
                         });
                         setModal(true);
@@ -351,6 +364,13 @@ export default function Customers() {
           </Field>
           <Field label={t('cus.creditLimit')}>
             <Input type="number" min={0} value={form.credit_limit} onChange={(e) => setForm({ ...form, credit_limit: e.target.value })} />
+          </Field>
+          <Field label={t('cus.priceTier')} hint={t('cus.priceTierHint')} className="sm:col-span-2">
+            <Select value={form.price_tier} onChange={(e) => setForm({ ...form, price_tier: e.target.value as PriceTier })}>
+              <option value="normal">{t('tier.normal')}</option>
+              <option value="retail">{t('tier.retail')}</option>
+              <option value="wholesale">{t('tier.wholesale')}</option>
+            </Select>
           </Field>
           <Field label={t('common.address')} className="sm:col-span-2">
             <Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
