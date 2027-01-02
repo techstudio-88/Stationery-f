@@ -3,6 +3,7 @@ import type { Payment } from './types';
 import type {
   ActivityLog,
   AdminShop,
+  HeldBillRow,
   Attendance,
   Category,
   Collection,
@@ -10,7 +11,9 @@ import type {
   DailySale,
   Employee,
   Expense,
+  Kit,
   Product,
+  SaleReturn,
   Profile,
   PaymentReminder,
   Purchase,
@@ -141,14 +144,84 @@ export async function deleteCategory(id: string) {
 
 /* ---------------------------- products --------------------------- */
 
+/** PostgREST caps a single response at 1000 rows — page through everything. */
+async function fetchAllRows<T>(build: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const pageSize = 1000;
+  const all: T[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await build(from, from + pageSize - 1);
+    if (error) throw new Error(error.message);
+    const rows = (data || []) as T[];
+    all.push(...rows);
+    if (rows.length < pageSize) break;
+  }
+  return all;
+}
+
 export async function listProducts(shopId: string): Promise<Product[]> {
-  const { data, error } = await supabase
-    .from('products')
-    .select('*')
-    .eq('shop_id', shopId)
-    .order('name');
+  return fetchAllRows<Product>((from, to) =>
+    supabase.from('products').select('*').eq('shop_id', shopId).order('name').range(from, to)
+  );
+}
+
+export async function listCustomers(shopId: string): Promise<Customer[]> {
+  return fetchAllRows<Customer>((from, to) =>
+    supabase.from('customers').select('*').eq('shop_id', shopId).order('name').range(from, to)
+  );
+}
+
+/* --------------------------- held bills --------------------------- */
+export async function listHeldBills(shopId: string): Promise<HeldBillRow[]> {
+  return fetchAllRows<HeldBillRow>((from, to) =>
+    supabase.from('held_bills').select('*').eq('shop_id', shopId).order('created_at', { ascending: false }).range(from, to)
+  );
+}
+export async function saveHeldBill(shopId: string, label: string, payload: HeldBillRow['payload']) {
+  const { error } = await supabase.from('held_bills').insert({ shop_id: shopId, label, payload });
+  okVoid({ error });
+}
+export async function deleteHeldBill(id: string) {
+  const { error } = await supabase.from('held_bills').delete().eq('id', id);
+  okVoid({ error });
+}
+
+/* -------------------------- sales return -------------------------- */
+export interface ReturnPayload {
+  sale_id: string;
+  refund_mode: 'cash' | 'credit' | 'exchange';
+  note: string | null;
+  items: { sale_item_id: string; qty: number }[];
+}
+export async function createReturn(payload: ReturnPayload) {
+  const { data, error } = await supabase.rpc('create_return', { p_payload: payload });
   if (error) throw new Error(error.message);
-  return (data || []) as Product[];
+  return data as { id: string; invoice_no: string; total: number; refund_mode: string };
+}
+export async function listReturns(shopId: string): Promise<SaleReturn[]> {
+  return fetchAllRows<SaleReturn>((from, to) =>
+    supabase.from('sale_returns').select('*').eq('shop_id', shopId).order('created_at', { ascending: false }).range(from, to)
+  );
+}
+
+/* ------------------------------ kits ------------------------------ */
+export async function listKits(shopId: string): Promise<Kit[]> {
+  const { data, error } = await supabase.from('kits').select('*').eq('shop_id', shopId).order('name');
+  if (error) throw new Error(error.message);
+  return (data || []) as Kit[];
+}
+export async function saveKit(shopId: string, k: Partial<Kit> & { name: string; price: number; items: { product_id: string; qty: number }[] }) {
+  const payload = { shop_id: shopId, name: k.name, price: k.price, items: k.items, is_active: k.is_active ?? true };
+  if (k.id) {
+    const { error } = await supabase.from('kits').update(payload).eq('id', k.id);
+    okVoid({ error });
+  } else {
+    const { error } = await supabase.from('kits').insert(payload);
+    okVoid({ error });
+  }
+}
+export async function deleteKit(id: string) {
+  const { error } = await supabase.from('kits').delete().eq('id', id);
+  okVoid({ error });
 }
 
 export async function saveProduct(shopId: string, p: Partial<Product> & { name: string }) {
@@ -160,6 +233,8 @@ export async function saveProduct(shopId: string, p: Partial<Product> & { name: 
     sku: p.sku || null,
     barcode: p.barcode || null,
     image_url: p.image_url || null,
+    hsn: p.hsn || null,
+    is_service: p.is_service ?? false,
     category_id: p.category_id || null,
     supplier_id: p.supplier_id || null,
     unit: p.unit || 'pcs',
@@ -245,11 +320,6 @@ export async function deleteSupplier(id: string) {
 
 /* --------------------------- customers --------------------------- */
 
-export async function listCustomers(shopId: string): Promise<Customer[]> {
-  const { data, error } = await supabase.from('customers').select('*').eq('shop_id', shopId).order('name');
-  if (error) throw new Error(error.message);
-  return (data || []) as Customer[];
-}
 
 export async function saveCustomer(shopId: string, c: Partial<Customer> & { name: string }) {
   const payload = {
@@ -346,6 +416,24 @@ export async function listSales(shopId: string, limit = 300): Promise<Sale[]> {
     .limit(limit);
   if (error) throw new Error(error.message);
   return (data || []) as unknown as Sale[];
+}
+
+/**
+ * All line items of a set of sales (chunked — a month of counter sales can be
+ * several thousand rows). Used for HSN/GST summary and returns reporting.
+ */
+export async function listSaleItemsOfSales(saleIds: string[]): Promise<SaleItem[]> {
+  if (!saleIds.length) return [];
+  const out: SaleItem[] = [];
+  const CHUNK = 200;
+  for (let i = 0; i < saleIds.length; i += CHUNK) {
+    const ids = saleIds.slice(i, i + CHUNK);
+    const rows = await fetchAllRows<SaleItem>((from, to) =>
+      supabase.from('sale_items').select('*').in('sale_id', ids).range(from, to)
+    );
+    out.push(...rows);
+  }
+  return out;
 }
 
 export async function getSaleItems(saleId: string): Promise<SaleItem[]> {
@@ -660,6 +748,27 @@ export async function adminPurge(): Promise<number> {
   const { data, error } = await adminSupabase.rpc('admin_purge_expired');
   if (error) throw new Error(error.message);
   return Number(data ?? 0);
+}
+
+export interface ArchiveRow {
+  shop_id: string;
+  shop_name: string;
+  archived_at: string;
+  sales: number;
+  products: number;
+}
+
+/** Shops already deleted after the 90-day grace — their data stays downloadable. */
+export async function adminArchiveList(): Promise<ArchiveRow[]> {
+  const { data, error } = await adminSupabase.rpc('admin_archive_list');
+  if (error) throw new Error(error.message);
+  return (data || []) as ArchiveRow[];
+}
+
+export async function adminArchiveGet(shopId: string): Promise<unknown> {
+  const { data, error } = await adminSupabase.rpc('admin_archive_get', { p_shop: shopId });
+  if (error) throw new Error(error.message);
+  return data;
 }
 
 export async function listReminders(limit = 50): Promise<PaymentReminder[]> {

@@ -1,15 +1,15 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Eye, Printer, ReceiptText, Search, Trash2 } from 'lucide-react';
-import { Badge, Button, Card, EmptyState, Input, PageHeader, Spinner, StatCard, cn } from '../ui';
+import { Eye, Printer, ReceiptText, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { Badge, Button, Card, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, cn } from '../ui';
 import { ReceiptModal } from '../Receipt';
 import { printReceiptHtml, receiptHtml, receiptLabels } from '../../lib/receipt-print';
 import { useApp } from '../../lib/app-context';
 import { useI18n } from '../../lib/i18n';
-import { deleteSale, getSaleItems, listSales } from '../../lib/db';
-import { fmtDateTime, inr } from '../../lib/format';
-import type { Sale, SaleItem } from '../../lib/types';
+import { createReturn, deleteSale, getSaleItems, listReturns, listSales } from '../../lib/db';
+import { fmtDateTime, inr, num } from '../../lib/format';
+import type { Sale, SaleItem, SaleReturn } from '../../lib/types';
 
 export default function Sales() {
   const { t, lang } = useI18n();
@@ -19,6 +19,16 @@ export default function Sales() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [search, setSearch] = useState('');
 
+  const [returns, setReturns] = useState<SaleReturn[]>([]);
+
+  /* return / exchange */
+  const [retSale, setRetSale] = useState<Sale | null>(null);
+  const [retItems, setRetItems] = useState<SaleItem[]>([]);
+  const [retQty, setRetQty] = useState<Record<string, string>>({});
+  const [retMode, setRetMode] = useState<'cash' | 'credit' | 'exchange'>('cash');
+  const [retNote, setRetNote] = useState('');
+  const [retBusy, setRetBusy] = useState(false);
+
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [receiptItems, setReceiptItems] = useState<SaleItem[]>([]);
   const [receiptLoading, setReceiptLoading] = useState(false);
@@ -26,7 +36,9 @@ export default function Sales() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setSales(await listSales(shop.id, 500));
+      const [rows, rets] = await Promise.all([listSales(shop.id, 500), listReturns(shop.id)]);
+      setSales(rows);
+      setReturns(rets);
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -75,6 +87,54 @@ export default function Sales() {
     }
   };
 
+  const openReturn = async (s: Sale) => {
+    setRetSale(s);
+    setRetMode('cash');
+    setRetNote('');
+    setRetQty({});
+    setRetItems([]);
+    try {
+      const items = await getSaleItems(s.id);
+      setRetItems(items);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+      setRetSale(null);
+    }
+  };
+
+  const retTotal = useMemo(
+    () =>
+      retItems.reduce((sum, it) => {
+        const q = Math.max(Number(retQty[it.id]) || 0, 0);
+        const unit = Number(it.qty) > 0 ? Number(it.line_total) / Number(it.qty) : Number(it.unit_price);
+        return sum + unit * Math.min(q, Number(it.qty));
+      }, 0),
+    [retItems, retQty]
+  );
+
+  const submitReturn = async () => {
+    if (!retSale) return;
+    const items = retItems
+      .map((it) => ({ sale_item_id: it.id, qty: Math.min(Math.max(Number(retQty[it.id]) || 0, 0), Number(it.qty)) }))
+      .filter((x) => x.qty > 0);
+    if (!items.length) {
+      toast(t('ret.empty'), 'error');
+      return;
+    }
+    setRetBusy(true);
+    try {
+      const res = await createReturn({ sale_id: retSale.id, refund_mode: retMode, note: retNote.trim() || null, items });
+      toast(t('ret.done'), 'info');
+      setRetSale(null);
+      await load();
+      void res;
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setRetBusy(false);
+    }
+  };
+
   const remove = async (s: Sale) => {
     if (!window.confirm(`${t('sales.deleteConfirm')}\n\n${s.invoice_no} · ${inr(s.grand_total)}`)) return;
     try {
@@ -103,9 +163,9 @@ export default function Sales() {
         <StatCard label={t('sales.totalSales')} value={inr(totalSales)} icon={<ReceiptText className="h-5 w-5" />} tone="emerald" />
         <StatCard label={t('sales.dueTotal')} value={inr(totalDue)} icon={<ReceiptText className="h-5 w-5" />} tone="rose" />
         <StatCard
-          label={t('rep.avgBill')}
-          value={inr(filtered.length ? totalSales / filtered.length : 0)}
-          icon={<ReceiptText className="h-5 w-5" />}
+          label={t('ret.total')}
+          value={inr(returns.reduce((s, x) => s + Number(x.total), 0))}
+          icon={<RotateCcw className="h-5 w-5" />}
           tone="violet"
         />
       </div>
@@ -158,6 +218,9 @@ export default function Sales() {
                         <button onClick={() => openReceipt(s)} className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600" title={t('sales.viewReceipt')}>
                           <Eye className="h-4 w-4" />
                         </button>
+                        <button onClick={() => openReturn(s)} className="rounded-lg p-1.5 text-slate-400 hover:bg-amber-50 hover:text-amber-600" title={t('ret.button')}>
+                          <RotateCcw className="h-4 w-4" />
+                        </button>
                         {can('reports') && (
                           <button onClick={() => remove(s)} className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600" title={t('common.delete')}>
                             <Trash2 className="h-4 w-4" />
@@ -172,6 +235,65 @@ export default function Sales() {
           </div>
         )}
       </Card>
+
+      <Modal
+        open={!!retSale}
+        onClose={() => setRetSale(null)}
+        title={t('ret.title')}
+        sub={retSale ? `${retSale.invoice_no} · ${inr(retSale.grand_total)}` : ''}
+        size="lg"
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-500">
+              {t('ret.total')}: {inr(retTotal)}
+            </span>
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => setRetSale(null)}>
+                {t('common.cancel')}
+              </Button>
+              <Button onClick={submitReturn} loading={retBusy} disabled={!retTotal}>
+                {t('ret.button')}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <p className="mb-2 text-xs font-semibold text-slate-500">{t('ret.items')}</p>
+        <div className="mb-3 max-h-64 space-y-2 overflow-y-auto pr-1">
+          {retItems.map((it) => (
+            <div key={it.id} className="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-slate-800">{it.name}</p>
+                <p className="text-[11px] text-slate-400">
+                  {t('ret.sold')}: {num(it.qty)} · {inr(it.unit_price)}
+                </p>
+              </div>
+              <input
+                type="number"
+                min={0}
+                max={Number(it.qty)}
+                step={1}
+                value={retQty[it.id] ?? ''}
+                placeholder="0"
+                onChange={(e) => setRetQty({ ...retQty, [it.id]: e.target.value })}
+                className="w-20 rounded-lg bg-white px-2 py-1.5 text-center text-sm font-bold text-slate-800 ring-1 ring-slate-200 outline-none focus:ring-2 focus:ring-indigo-400"
+              />
+            </div>
+          ))}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('ret.refund')}>
+            <Select value={retMode} onChange={(e) => setRetMode(e.target.value as 'cash' | 'credit' | 'exchange')}>
+              <option value="cash">{t('ret.cash')}</option>
+              <option value="credit">{t('ret.credit')}</option>
+              <option value="exchange">{t('ret.exchange')}</option>
+            </Select>
+          </Field>
+          <Field label={t('ret.note')}>
+            <Input value={retNote} onChange={(e) => setRetNote(e.target.value)} />
+          </Field>
+        </div>
+      </Modal>
 
       <ReceiptModal
         open={!!receiptSale}

@@ -5,6 +5,7 @@ import {
   ArrowDownCircle,
   ArrowUpCircle,
   Boxes,
+  FileSpreadsheet,
   History,
   Layers,
   Package,
@@ -69,6 +70,8 @@ interface ProductForm {
   gst_percent: string;
   stock: string;
   min_stock: string;
+  hsn: string;
+  is_service: boolean;
   is_active: boolean;
 }
 
@@ -91,6 +94,8 @@ const emptyProduct: ProductForm = {
   gst_percent: '0',
   stock: '0',
   min_stock: '5',
+  hsn: '',
+  is_service: false,
   is_active: true,
 };
 
@@ -129,6 +134,11 @@ export default function Inventory() {
   const [adjNote, setAdjNote] = useState('');
 
   const [catModal, setCatModal] = useState(false);
+
+  /* CSV / Excel bulk import */
+  const [impOpen, setImpOpen] = useState(false);
+  const [impText, setImpText] = useState('');
+  const [impBusy, setImpBusy] = useState(false);
   const [cForm, setCForm] = useState<CategoryForm>(emptyCategory);
 
   const load = useCallback(async () => {
@@ -197,6 +207,8 @@ export default function Inventory() {
       gst_percent: String(p.gst_percent),
       stock: String(p.stock),
       min_stock: String(p.min_stock),
+      hsn: p.hsn || '',
+      is_service: !!p.is_service,
       is_active: p.is_active,
     });
     setProductModal(true);
@@ -226,6 +238,8 @@ export default function Inventory() {
         gst_percent: Number(pForm.gst_percent) || 0,
         stock: Number(pForm.stock) || 0,
         min_stock: Number(pForm.min_stock) || 0,
+        hsn: pForm.hsn.trim() || null,
+        is_service: pForm.is_service,
         is_active: pForm.is_active,
       });
       toast(t('inv.productSaved'));
@@ -235,6 +249,137 @@ export default function Inventory() {
       toast((err as Error).message, 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  /* --------------------- bulk import (CSV) --------------------- */
+  const downloadSample = () => {
+    const csv =
+      'name,sku,barcode,category,unit,purchase_price,sale_price,sale_price_r,sale_price_w,gst_percent,stock,min_stock,hsn\n' +
+      'Reynolds 045 Gel Pen,PEN-045B,8901234567890,Pens,pcs,8,12,12,10,18,50,10,9608\n' +
+      'Classmate Notebook 180pg,NB-180,8901234567891,Notebooks,pcs,35,60,60,52,0,100,20,4820\n' +
+      'Photocopy per page,,,Services,pcs,0,2,2,2,18,0,0,998391\n';
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'kk-products-sample.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const parseCsv = (text: string): string[][] => {
+    const rows: string[][] = [];
+    let row: string[] = [];
+    let cell = '';
+    let quoted = false;
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+      if (quoted) {
+        if (ch === '"' && text[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else if (ch === '"') quoted = false;
+        else cell += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === ',' || ch === ';' || ch === '\t') {
+        row.push(cell.trim());
+        cell = '';
+      } else if (ch === '\n') {
+        row.push(cell.trim());
+        if (row.some((c) => c !== '')) rows.push(row);
+        row = [];
+        cell = '';
+      } else if (ch !== '\r') cell += ch;
+    }
+    row.push(cell.trim());
+    if (row.some((c) => c !== '')) rows.push(row);
+    return rows;
+  };
+
+  const importCsv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rows = parseCsv(impText);
+    if (rows.length < 2) {
+      toast(t('imp.paste'), 'error');
+      return;
+    }
+    const head = rows[0].map((h) => h.toLowerCase().replace(/\s+/g, '_'));
+    const col = (name: string) => head.indexOf(name);
+    const idx = {
+      name: col('name'),
+      sku: col('sku'),
+      barcode: col('barcode'),
+      category: col('category'),
+      unit: col('unit'),
+      purchase: col('purchase_price'),
+      sale: col('sale_price'),
+      r: col('sale_price_r'),
+      w: col('sale_price_w'),
+      gst: col('gst_percent'),
+      stock: col('stock'),
+      min: col('min_stock'),
+      hsn: col('hsn'),
+    };
+    if (idx.name === -1) {
+      toast(t('imp.hint'), 'error');
+      return;
+    }
+    setImpBusy(true);
+    let done = 0;
+    let skipped = 0;
+    try {
+      let catMapByName = new Map(categories.map((c) => [c.name.toLowerCase(), c.id]));
+      for (const row of rows.slice(1)) {
+        const get = (i: number) => (i >= 0 ? row[i] ?? '' : '');
+        const name = get(idx.name).trim();
+        if (!name) {
+          skipped += 1;
+          continue;
+        }
+        let categoryId: string | null = null;
+        const catName = get(idx.category).trim();
+        if (catName) {
+          const key = catName.toLowerCase();
+          const existing = catMapByName.get(key);
+          if (existing) categoryId = existing;
+          else {
+            await saveCategory(shop.id, { name: catName, name_hi: null, name_hinglish: null, color: '#64748b' });
+            catMapByName = new Map((await listCategories(shop.id)).map((c) => [c.name.toLowerCase(), c.id]));
+            categoryId = catMapByName.get(key) || null;
+          }
+        }
+        const sale = Number(get(idx.sale)) || 0;
+        const isService = sale > 0 && (get(idx.stock) === '0' || get(idx.stock) === '') && /serv|seva|copy|print|lam/i.test(catName);
+        await saveProduct(shop.id, {
+          name,
+          sku: get(idx.sku).trim() || null,
+          barcode: get(idx.barcode).trim() || null,
+          image_url: null,
+          category_id: categoryId,
+          supplier_id: null,
+          unit: get(idx.unit).trim() || 'pcs',
+          purchase_price: Number(get(idx.purchase)) || 0,
+          sale_price: sale,
+          sale_price_r: Number(get(idx.r)) || sale,
+          sale_price_w: Number(get(idx.w)) || sale,
+          mrp: null,
+          gst_percent: Number(get(idx.gst)) || 0,
+          stock: Number(get(idx.stock)) || 0,
+          min_stock: Number(get(idx.min)) || 0,
+          hsn: get(idx.hsn).trim() || null,
+          is_service: isService,
+          is_active: true,
+        });
+        done += 1;
+      }
+      toast(`${t('imp.done', { n: done })}` + (skipped ? ` · ${t('imp.errs', { n: skipped })}` : ''));
+      setImpOpen(false);
+      setImpText('');
+      await load();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setImpBusy(false);
     }
   };
 
@@ -341,6 +486,12 @@ export default function Inventory() {
               onChange={setTab}
             />
             {tab === 'products' && can('inventory_write') && (
+              <Button variant="secondary" onClick={() => setImpOpen(true)}>
+                <FileSpreadsheet className="h-4 w-4" />
+                {t('imp.title')}
+              </Button>
+            )}
+            {tab === 'products' && can('inventory_write') && (
               <Button onClick={openNewProduct}>
                 <Plus className="h-4 w-4" />
                 {t('inv.addProduct')}
@@ -413,7 +564,7 @@ export default function Inventory() {
             <div className="thin-scroll overflow-x-auto">
               <table className="w-full min-w-[720px] text-sm">
                 <thead>
-                  <tr className="border-b border-slate-100 bg-slate-50/60 text-left text-[11px] tracking-wide text-slate-400 uppercase">
+                  <tr className="border-b border-slate-100 bg-slate-50/60 text-left text-xs tracking-wide text-slate-500 uppercase">
                     <th className="px-4 py-2.5 font-bold">{t('inv.productName')}</th>
                     <th className="px-3 py-2.5 font-bold">{t('inv.category')}</th>
                     <th className="px-3 py-2.5 text-right font-bold">{t('inv.salePrice')}</th>
@@ -443,8 +594,11 @@ export default function Inventory() {
                             )}
                             <div className="min-w-0">
                               <p className="max-w-[220px] truncate font-bold text-slate-800">{tp(p)}</p>
-                              <p className="text-[10px] text-slate-400">
-                                {p.sku || '—'} {p.is_active ? '' : `· ${t('common.inactive')}`}
+                              <p className="text-[11px] text-slate-400">
+                                {p.sku || '—'}
+                                {p.hsn ? ` · HSN ${p.hsn}` : ''}
+                                {p.is_service ? ` · ${t('pos.service')}` : ''}
+                                {p.is_active ? '' : ` · ${t('common.inactive')}`}
                               </p>
                             </div>
                           </div>
@@ -454,14 +608,18 @@ export default function Inventory() {
                         </td>
                         <td className="px-3 py-2.5 text-right">
                           <p className="font-bold text-slate-800">{inr(p.sale_price)}</p>
-                          <p className="text-[10px] text-slate-400">
+                          <p className="text-[11px] text-slate-400">
                             R {inr(p.sale_price_r)} · W {inr(p.sale_price_w)}
                           </p>
                         </td>
                         <td className="px-3 py-2.5 text-right">
-                          <Badge tone={out ? 'rose' : low ? 'amber' : 'emerald'}>
-                            {num(p.stock)} {p.unit}
-                          </Badge>
+                          {p.is_service ? (
+                            <Badge tone="violet">{t('pos.service')}</Badge>
+                          ) : (
+                            <Badge tone={out ? 'rose' : low ? 'amber' : 'emerald'}>
+                              {num(p.stock)} {p.unit}
+                            </Badge>
+                          )}
                         </td>
                         <td className="px-3 py-2.5 text-right font-semibold text-slate-600">
                           {inr(Number(p.stock) * Number(p.purchase_price))}
@@ -600,6 +758,50 @@ export default function Inventory() {
         </Card>
       )}
 
+      {/* ------------------------------ import ------------------------------ */}
+      <Modal
+        open={impOpen}
+        onClose={() => setImpOpen(false)}
+        title={t('imp.title')}
+        sub={t('imp.hint')}
+        size="md"
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            <Button variant="secondary" onClick={downloadSample} className="text-xs">
+              {t('imp.sample')}
+            </Button>
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => setImpOpen(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button form="imp-form" type="submit" loading={impBusy}>
+                {t('imp.upload')}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <form id="imp-form" onSubmit={importCsv} className="space-y-3">
+          <input
+            type="file"
+            accept=".csv,text/csv,text/plain"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (f) setImpText(await f.text());
+            }}
+            className="block w-full cursor-pointer rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-500 ring-1 ring-slate-200 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-indigo-600 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-white"
+          />
+          <Field label={t('imp.paste')}>
+            <textarea
+              value={impText}
+              onChange={(e) => setImpText(e.target.value)}
+              rows={7}
+              className="w-full rounded-xl border-0 bg-slate-50 p-3 font-mono text-[11px] leading-relaxed text-slate-700 ring-1 ring-slate-200 outline-none focus:ring-2 focus:ring-indigo-400"
+            />
+          </Field>
+        </form>
+      </Modal>
+
       {/* --------------------------- product modal -------------------------- */}
       <Modal
         open={productModal}
@@ -668,6 +870,21 @@ export default function Inventory() {
           <Field label={t('inv.gst')}>
             <Input type="number" step="0.01" value={pForm.gst_percent} onChange={(e) => setPForm({ ...pForm, gst_percent: e.target.value })} />
           </Field>
+          <Field label={t('inv.hsn')} hint={t('rep.hsn')}>
+            <Input value={pForm.hsn} onChange={(e) => setPForm({ ...pForm, hsn: e.target.value })} placeholder="9608" />
+          </Field>
+          <label className="flex items-start gap-2 pt-5 text-sm font-semibold text-slate-600 sm:col-span-2">
+            <input
+              type="checkbox"
+              checked={pForm.is_service}
+              onChange={(e) => setPForm({ ...pForm, is_service: e.target.checked, gst_percent: pForm.gst_percent || '18' })}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
+            />
+            <span>
+              {t('inv.isService')}
+              <span className="block text-[11px] font-normal text-slate-400">{t('inv.serviceHint')}</span>
+            </span>
+          </label>
           <Field label={t('inv.purchasePrice')}>
             <Input type="number" step="0.01" value={pForm.purchase_price} onChange={(e) => setPForm({ ...pForm, purchase_price: e.target.value })} placeholder="0" />
           </Field>

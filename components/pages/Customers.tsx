@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   HandCoins,
+  MessageCircle,
   Pencil,
   Phone,
   Plus,
@@ -104,6 +105,18 @@ export default function Customers() {
   }, [load]);
 
   const totalDue = useMemo(() => customers.reduce((s, c) => s + Math.max(Number(c.balance), 0), 0), [customers]);
+
+  /** WhatsApp udhaar reminder — opens chat with a ready message, no API key needed */
+  const remind = (c: Customer) => {
+    const digits = (c.phone || '').replace(/\D/g, '');
+    const num = digits.length === 10 ? `91${digits}` : digits;
+    if (!num) {
+      toast(t('cus.remind'), 'error');
+      return;
+    }
+    const msg = t('cus.remindText', { name: c.name, amt: inr(Math.max(Number(c.balance), 0)), shop: shop.name });
+    window.open(`https://wa.me/${num}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -288,6 +301,11 @@ export default function Customers() {
                         style={{ width: `${pct}%` }}
                       />
                     </div>
+                    {bal > limit && (
+                      <p className="mt-1.5 rounded-lg bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-600">
+                        {t('cus.overLimit')} — {inr(bal - limit)}
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -304,6 +322,12 @@ export default function Customers() {
                     >
                       <HandCoins className="h-3.5 w-3.5" />
                       {t('cus.collect')}
+                    </Button>
+                  )}
+                  {bal > 0 && (c.phone || '').trim() !== '' && (
+                    <Button size="sm" variant="secondary" onClick={() => remind(c)}>
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      {t('cus.remind')}
                     </Button>
                   )}
                   <Button size="sm" variant="secondary" onClick={() => openLedger(c)}>

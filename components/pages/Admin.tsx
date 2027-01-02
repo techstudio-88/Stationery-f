@@ -2,11 +2,13 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
   BarChart3,
   BellRing,
   CalendarClock,
   Check,
   Copy,
+  Download,
   IndianRupee,
   KeyRound,
   Lock,
@@ -21,6 +23,8 @@ import {
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Spinner, StatCard, cn } from '../ui';
 import { useI18n } from '../../lib/i18n';
 import {
+  adminArchiveGet,
+  adminArchiveList,
   adminGeneratePassword,
   adminListShops,
   adminPurge,
@@ -31,8 +35,8 @@ import {
   adminSignOut,
   listReminders,
 } from '../../lib/db';
-import { fmtDate, inr } from '../../lib/format';
-import type { AdminShop, PaymentReminder } from '../../lib/types';
+import { downloadFile, fmtDate, inr } from '../../lib/format';
+import type { AdminShop, ArchiveRow, PaymentReminder } from '../../lib/types';
 import { LogoMark } from '../Logo';
 
 const PLAN_CHOICES = [1, 3, 6, 12];
@@ -63,6 +67,7 @@ export default function Admin() {
 
   const [shops, setShops] = useState<AdminShop[]>([]);
   const [reminders, setReminders] = useState<PaymentReminder[]>([]);
+  const [archive, setArchive] = useState<ArchiveRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'active' | 'expired'>('all');
@@ -89,9 +94,10 @@ export default function Admin() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [s, r] = await Promise.all([adminListShops(), listReminders(40)]);
+      const [s, r, a] = await Promise.all([adminListShops(), listReminders(40), adminArchiveList().catch(() => [] as ArchiveRow[])]);
       setShops(s);
       setReminders(r);
+      setArchive(a);
     } catch (err) {
       say((err as Error).message);
     } finally {
@@ -248,6 +254,23 @@ export default function Admin() {
     }
   };
 
+  /** Shops that will be auto-deleted on the next sweep — warn before it happens. */
+  const willPurge = useMemo(() => {
+    const dying = shops.filter((s) => s.status !== 'active' && s.grace_days_left <= 30);
+    const days = dying.length ? Math.max(0, Math.min(...dying.map((s) => s.grace_days_left))) : 0;
+    return { count: dying.length, days };
+  }, [shops]);
+
+  const downloadArchive = async (a: ArchiveRow) => {
+    try {
+      const data = await adminArchiveGet(a.shop_id);
+      downloadFile(`shop-archive-${a.shop_name.replace(/\s+/g, '-')}.json`, JSON.stringify(data ?? {}, null, 2), 'application/json');
+      say(t('admin.archived'));
+    } catch (err) {
+      say((err as Error).message);
+    }
+  };
+
   const stats = useMemo(() => {
     const active = shops.filter((s) => s.status === 'active');
     const expired = shops.filter((s) => s.status !== 'active');
@@ -394,6 +417,11 @@ export default function Admin() {
               {t('admin.purge')}
             </p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-500">{t('admin.purgeDesc')}</p>
+            {willPurge.count > 0 && (
+              <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-700 ring-1 ring-amber-200">
+                {t('admin.purgeWarn', { n: willPurge.count, d: willPurge.days })}
+              </p>
+            )}
             <Button size="sm" variant="danger" className="mt-2.5" onClick={purge} loading={busy}>
               <Trash2 className="h-3.5 w-3.5" />
               {t('admin.purgeBtn')}
@@ -540,6 +568,32 @@ export default function Admin() {
               );
             })}
           </div>
+        )}
+
+        {/* deleted-shop archive: data stays downloadable after the 90-day sweep */}
+        {archive.length > 0 && (
+          <Card className="p-4">
+            <p className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-800">
+              <Archive className="h-4 w-4 text-slate-500" />
+              {t('admin.archive')}
+            </p>
+            <div className="thin-scroll max-h-56 space-y-1.5 overflow-y-auto pr-1">
+              {archive.map((a) => (
+                <div key={a.shop_id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-slate-700">{a.shop_name}</p>
+                    <p className="text-[10px] text-slate-400">
+                      {fmtDate(a.archived_at, lang)} · {a.sales} {t('admin.bills')} · {a.products} {t('admin.products')}
+                    </p>
+                  </div>
+                  <Button size="sm" variant="secondary" onClick={() => downloadArchive(a)}>
+                    <Download className="h-3.5 w-3.5" />
+                    {t('admin.archive')}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </Card>
         )}
 
         {/* reminders log */}

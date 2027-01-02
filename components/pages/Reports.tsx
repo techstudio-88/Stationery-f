@@ -5,7 +5,9 @@ import {
   BarChart3,
   Boxes,
   Download,
+  FileSpreadsheet,
   IndianRupee,
+  PackageX,
   Percent,
   ReceiptText,
   TrendingUp,
@@ -14,9 +16,9 @@ import {
 import { Badge, Button, Card, EmptyState, Field, Input, PageHeader, SectionTitle, Spinner, StatCard, cn } from '../ui';
 import { useApp } from '../../lib/app-context';
 import { useI18n } from '../../lib/i18n';
-import { dailySales, listExpenses, listProducts, listSales, topProducts } from '../../lib/db';
+import { dailySales, listExpenses, listProducts, listSaleItemsOfSales, listSales, topProducts } from '../../lib/db';
 import { downloadFile, inr, isoDaysAgo, num, startOfMonthISO, startOfWeekISO, toCSV, todayISO } from '../../lib/format';
-import type { DailySale, Expense, Product, Sale, TopProduct } from '../../lib/types';
+import type { DailySale, Expense, Product, Sale, SaleItem, TopProduct } from '../../lib/types';
 
 type Preset = 'week' | 'month' | '30d' | 'custom';
 
@@ -39,6 +41,8 @@ export default function Reports() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [items, setItems] = useState<SaleItem[]>([]);
+  const [sold60, setSold60] = useState<Set<string>>(new Set());
 
   const applyPreset = (p: Preset) => {
     setPreset(p);
@@ -58,18 +62,24 @@ export default function Reports() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [d, tp8, sls, exps, prods] = await Promise.all([
+      const [d, tp8, sls, exps, prods, sold] = await Promise.all([
         dailySales(from, to),
         topProducts(from, to, 10),
         listSales(shop.id, 1000),
         listExpenses(shop.id, 1000),
         listProducts(shop.id),
+        topProducts(isoDaysAgo(59), todayISO(), 500),
       ]);
       setDaily(d);
       setTop(tp8);
       setSales(sls);
       setExpenses(exps);
       setProducts(prods);
+      setSold60(new Set(sold.map((x) => x.product_id).filter((x): x is string => !!x)));
+      const ids = sls
+        .filter((x) => localDay(x.created_at) >= from && localDay(x.created_at) <= to)
+        .map((x) => x.id);
+      setItems(await listSaleItemsOfSales(ids));
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -135,6 +145,81 @@ export default function Reports() {
   const stockValue = products.reduce((s, p) => s + Number(p.stock) * Number(p.purchase_price), 0);
   const lowStock = products.filter((p) => p.is_active && Number(p.stock) <= Number(p.min_stock));
   const lowStockValue = lowStock.reduce((s, p) => s + Number(p.stock) * Number(p.purchase_price), 0);
+
+  /* --------------------- GST / HSN summary --------------------- */
+  const hsnMap = useMemo(() => {
+    const m = new Map<string, { hsn: string; taxable: number; tax: number; total: number; qty: number }>();
+    for (const it of items) {
+      const p = products.find((x) => x.id === it.product_id);
+      const hsn = (p?.hsn || '').trim() || '—';
+      const cur = m.get(hsn) || { hsn, taxable: 0, tax: 0, total: 0, qty: 0 };
+      const total = Number(it.line_total);
+      const tax = Number(it.tax_amount);
+      cur.taxable += total - tax;
+      cur.tax += tax;
+      cur.total += total;
+      cur.qty += Number(it.qty);
+      m.set(hsn, cur);
+    }
+    return [...m.values()].sort((a, b) => b.total - a.total);
+  }, [items, products]);
+
+  const missingHsn = products.filter((p) => p.is_active && !(p.hsn || '').trim()).length;
+
+  const exportGstr1 = () => {
+    const saleMap = new Map(salesInRange.map((s) => [s.id, s]));
+    const rows = items
+      .filter((it) => saleMap.has(it.sale_id))
+      .map((it) => {
+        const sale = saleMap.get(it.sale_id)!;
+        const p = products.find((x) => x.id === it.product_id);
+        const total = Number(it.line_total);
+        const tax = Number(it.tax_amount);
+        return [
+          sale.invoice_no,
+          localDay(sale.created_at),
+          sale.customer_name || '',
+          it.name,
+          (p?.hsn || '').trim(),
+          it.gst_percent,
+          Math.round((total - tax) * 100) / 100,
+          Math.round(tax * 100) / 100,
+          Math.round(total * 100) / 100,
+        ];
+      });
+    downloadFile(
+      `kalamkosh-gstr1-${from}-to-${to}.csv`,
+      toCSV(['Invoice', 'Date', 'Customer', 'Item', 'HSN', 'GST%', 'Taxable', 'GST', 'Total'], rows),
+      'text/csv'
+    );
+  };
+
+  /* --------------------- reorder + dead stock --------------------- */
+  const rangeDays = Math.max(1, Math.round((new Date(to + 'T00:00:00').getTime() - new Date(from + 'T00:00:00').getTime()) / 86400000) + 1);
+  const reorder = useMemo(() => {
+    const src = top.length ? top : [];
+    return src
+      .map((x) => {
+        const p = products.find((y) => y.id === x.product_id);
+        if (!p || p.is_service) return null;
+        const perMonth = (Number(x.qty) * 30) / rangeDays;
+        const stock = Number(p.stock);
+        const suggest = Math.max(0, Math.ceil(perMonth) - stock);
+        return { p, qty: Number(x.qty), perMonth, suggest, cover: perMonth > 0 ? stock / perMonth : 99 };
+      })
+      .filter((x): x is NonNullable<typeof x> => !!x)
+      .sort((a, b) => b.suggest - a.suggest)
+      .slice(0, 12);
+  }, [top, products, rangeDays]);
+
+  const deadStock = useMemo(
+    () =>
+      products
+        .filter((p) => p.is_active && !p.is_service && Number(p.stock) > 0 && !sold60.has(p.id))
+        .map((p) => ({ p, value: Number(p.stock) * Number(p.purchase_price) }))
+        .sort((a, b) => b.value - a.value),
+    [products, sold60]
+  );
 
   /* ----------------------------- exports ---------------------------- */
   const exportSales = () => {
@@ -408,6 +493,104 @@ export default function Reports() {
           </Card>
         </div>
       </div>
+
+      {/* reorder + dead stock */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card className="p-4">
+          <SectionTitle title={t('rep.reorder')} sub={t('rep.cover')} />
+          {reorder.length === 0 ? (
+            <EmptyState title={t('rep.noSalesInRange')} />
+          ) : (
+            <div className="thin-scroll overflow-x-auto">
+              <table className="w-full min-w-[420px] text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 text-left text-[11px] tracking-wide text-slate-400 uppercase">
+                    <th className="pb-2 font-bold">{t('receipt.item')}</th>
+                    <th className="pb-2 text-right font-bold">{t('inv.stock')}</th>
+                    <th className="pb-2 text-right font-bold">{t('rep.suggest')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reorder.map((r) => (
+                    <tr key={r.p.id} className="border-b border-slate-50">
+                      <td className="max-w-[200px] truncate py-2.5 font-bold text-slate-700">{tp(r.p)}</td>
+                      <td className="py-2.5 text-right text-slate-500">{num(r.p.stock)}</td>
+                      <td className="py-2.5 text-right">
+                        {r.suggest > 0 ? <Badge tone="amber">{num(r.suggest)}</Badge> : <span className="text-slate-300">—</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        <Card className="p-4">
+          <SectionTitle title={t('rep.deadStock')} sub={inr(deadStock.reduce((sum, d) => sum + d.value, 0))} />
+          {deadStock.length === 0 ? (
+            <EmptyState icon={<Boxes className="h-8 w-8" />} title={t('rep.noSalesInRange')} />
+          ) : (
+            <div className="thin-scroll max-h-64 space-y-2 overflow-y-auto pr-1">
+              {deadStock.slice(0, 15).map(({ p, value }) => (
+                <div key={p.id} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-2.5">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-slate-800">{tp(p)}</p>
+                    <p className="text-[11px] text-slate-400">
+                      {num(p.stock)} {p.unit} · {t('rep.days')}: {t('rep.never')}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs font-extrabold text-slate-700">{inr(value)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* GST / HSN summary */}
+      <Card className="p-4">
+        <SectionTitle
+          title={t('rep.hsn')}
+          sub={missingHsn > 0 ? t('rep.noHsn', { n: missingHsn }) : `${from} → ${to}`}
+          action={
+            <Button size="sm" variant="secondary" onClick={exportGstr1} disabled={!items.length}>
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {t('rep.gstr1')}
+            </Button>
+          }
+        />
+        {hsnMap.length === 0 ? (
+          <EmptyState icon={<ReceiptText className="h-8 w-8" />} title={t('rep.noSalesInRange')} />
+        ) : (
+          <div className="thin-scroll overflow-x-auto">
+            <table className="w-full min-w-[520px] text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 text-left text-[11px] tracking-wide text-slate-400 uppercase">
+                  <th className="pb-2 font-bold">{t('rep.hsnCode')}</th>
+                  <th className="pb-2 text-right font-bold">{t('rep.taxable')}</th>
+                  <th className="pb-2 text-right font-bold">{t('rep.taxRate')}</th>
+                  <th className="pb-2 text-right font-bold">{t('inv.gst')}</th>
+                  <th className="pb-2 text-right font-bold">{t('common.total')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hsnMap.map((row) => (
+                  <tr key={row.hsn} className="border-b border-slate-50">
+                    <td className="py-2.5 font-bold text-slate-700">{row.hsn}</td>
+                    <td className="py-2.5 text-right text-slate-600">{inr(row.taxable)}</td>
+                    <td className="py-2.5 text-right text-slate-400">
+                      {row.taxable > 0 ? `${num((row.tax / row.taxable) * 100)}%` : '—'}
+                    </td>
+                    <td className="py-2.5 text-right font-semibold text-indigo-600">{inr(row.tax)}</td>
+                    <td className="py-2.5 text-right font-extrabold text-slate-800">{inr(row.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
     </div>
   );
 }
