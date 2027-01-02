@@ -763,6 +763,8 @@ export const en = {
   "det.categoryPlaceholder": "e.g. Pens",
   "det.scan": "Scan",
   "det.matched": "Scanned and matched: {name}",
+  "det.autoLegend": "Auto-filled from the scan — highlighted fields. Edit anything you like; prices are never touched.",
+
 
   "det.hint": "Scan a barcode — the product database fills name, HSN, GST and photo",
 
@@ -1516,6 +1518,8 @@ const hi: Record<TKey, string> = {
   "det.categoryPlaceholder": "जैसे पेन",
   "det.scan": "स्कैन",
   "det.matched": "स्कैन होकर मिला: {name}",
+  "det.autoLegend": "स्कैन से अपने-आप भरा — हाइलाइट किए खाने। जो चाहें बदलें; कीमतें कभी नहीं छूता।",
+
 
   "det.hint": "बारकोड स्कैन करें — प्रोडक्ट डेटाबेस नाम, HSN, GST और फोटो भर देगा",
 
@@ -2267,6 +2271,8 @@ const hinglish: Record<TKey, string> = {
   "det.categoryPlaceholder": "jaise Pen",
   "det.scan": "Scan",
   "det.matched": "Scan hokar mila: {name}",
+  "det.autoLegend": "Scan se auto-fill — highlighted boxes. Jo chahein badlein; price kabhi nahi chhedta.",
+
 
   "det.hint": "Barcode scan karein — product database naam, HSN, GST aur photo bhar dega",
 

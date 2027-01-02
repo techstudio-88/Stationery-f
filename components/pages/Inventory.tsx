@@ -49,6 +49,7 @@ import {
 } from '../../lib/db';
 import { fmtDateTime, inr, num } from '../../lib/format';
 import { lookupCode } from '../../lib/lookup';
+import { hasDevanagari, namesFromLatin } from '../../lib/translit';
 import type { Category, Product, StockMovement, Supplier } from '../../lib/types';
 
 const UNITS = ['pcs', 'dozens', 'box', 'pack', 'set', 'ream', 'roll', 'kg'] as const;
@@ -142,6 +143,17 @@ export default function Inventory() {
 
   /* scan a barcode and let the product database fill the form */
   const [scanOpen, setScanOpen] = useState(false);
+  /** which fields were filled by a scan — they stay editable, just highlighted */
+  const [auto, setAuto] = useState<Record<string, boolean>>({});
+
+  const AUTO_CLS = 'bg-amber-50 ring-2 ring-amber-300 focus:ring-amber-400';
+  const autoCls = (f: string) => (auto[f] ? AUTO_CLS : '');
+  const clearAuto = (f: string) => setAuto((a) => (a[f] ? { ...a, [f]: false } : a));
+  const chip = (f: string) =>
+    auto[f] ? (
+      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-black tracking-wide text-amber-700 uppercase">auto</span>
+    ) : null;
+  const anyAuto = Object.values(auto).some(Boolean);
 
   /* CSV / Excel bulk import */
   const [impOpen, setImpOpen] = useState(false);
@@ -192,10 +204,12 @@ export default function Inventory() {
   /* --------------------------- product ops -------------------------- */
   const openNewProduct = () => {
     setPForm({ ...emptyProduct, min_stock: String(shop.low_stock_threshold || 5) });
+    setAuto({});
     setProductModal(true);
   };
 
   const openEditProduct = (p: Product) => {
+    setAuto({});
     setPForm({
       id: p.id,
       name: p.name,
@@ -227,20 +241,52 @@ export default function Inventory() {
     async (code: string) => {
       const clean = code.trim();
       if (!clean) return;
-      setPForm((f) => ({ ...f, barcode: clean }));
       const out = await lookupCode(shop.id, clean);
-      setPForm((f) => ({
-        ...f,
-        barcode: clean,
-        name: f.name || out.name || '',
-        image_url: f.image_url || out.image || '',
-        hsn: f.hsn || out.hsn || '',
-        gst_percent: out.gst_percent != null ? String(out.gst_percent) : f.gst_percent,
-      }));
+      const filled: Record<string, boolean> = {};
+      const patch: Partial<ProductForm> = { barcode: clean };
+      filled.barcode = true;
+
+      if (out.name) {
+        const names = namesFromLatin(out.name, out.name_hi);
+        const cur = pForm;
+        if (!cur.name.trim()) {
+          patch.name = names.name;
+          filled.name = true;
+        }
+        if (!cur.name_hi.trim() && names.name_hi) {
+          patch.name_hi = names.name_hi;
+          filled.name_hi = true;
+        }
+        if (!cur.name_hinglish.trim() && names.name_hinglish) {
+          patch.name_hinglish = names.name_hinglish;
+          filled.name_hinglish = true;
+        }
+        if (!cur.image_url && out.image) {
+          patch.image_url = out.image;
+          filled.image_url = true;
+        }
+        if (!cur.hsn.trim() && out.hsn) {
+          patch.hsn = out.hsn;
+          filled.hsn = true;
+        }
+        if (out.gst_percent != null) {
+          patch.gst_percent = String(out.gst_percent);
+          filled.gst_percent = true;
+        }
+        if (!cur.category_id && out.category) {
+          const hit = categories.find((c) => c.name.toLowerCase() === String(out.category).toLowerCase());
+          if (hit) {
+            patch.category_id = hit.id;
+            filled.category_id = true;
+          }
+        }
+      }
+      setPForm((f) => ({ ...f, ...patch }));
+      setAuto((a) => ({ ...a, ...filled }));
       if (out.found && out.name) toast(`${t('det.detected')} · ${out.name}`, 'info');
       else toast(t('det.notFound'), 'info');
     },
-    [shop.id, t, toast]
+    [pForm, shop.id, categories, t, toast]
   );
 
   const saveProductForm = async (e: React.FormEvent) => {
@@ -849,32 +895,129 @@ export default function Inventory() {
         }
       >
         <form id="product-form" onSubmit={saveProductForm} className="grid gap-3.5 sm:grid-cols-2">
-          <Field label={t('inv.productName')} required className="sm:col-span-2">
-            <Input value={pForm.name} onChange={(e) => setPForm({ ...pForm, name: e.target.value })} placeholder="Reynolds 045 Gel Pen (Blue)" />
+          {anyAuto && (
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 sm:col-span-2">
+              {t('det.autoLegend')}
+            </p>
+          )}
+          <Field
+            label={
+              <>
+                {t('inv.productName')}
+                {chip('name')}
+              </>
+            }
+            required
+            className="sm:col-span-2"
+          >
+            <Input
+              value={pForm.name}
+              onChange={(e) => {
+                setPForm({ ...pForm, name: e.target.value });
+                clearAuto('name');
+              }}
+              className={autoCls('name')}
+              placeholder="Reynolds 045 Gel Pen (Blue)"
+            />
           </Field>
-          <Field label={t('inv.productNameHi')}>
-            <Input value={pForm.name_hi} onChange={(e) => setPForm({ ...pForm, name_hi: e.target.value })} placeholder="रेनोल्ड्स 045 जेल पेन (नीला)" />
+          <Field
+            label={
+              <>
+                {t('inv.productNameHi')}
+                {chip('name_hi')}
+              </>
+            }
+          >
+            <Input
+              value={pForm.name_hi}
+              onChange={(e) => {
+                setPForm({ ...pForm, name_hi: e.target.value });
+                clearAuto('name_hi');
+              }}
+              className={autoCls('name_hi')}
+              placeholder="रेनोल्ड्स 045 जेल पेन (नीला)"
+            />
           </Field>
-          <Field label={t('inv.productNameHinglish')}>
-            <Input value={pForm.name_hinglish} onChange={(e) => setPForm({ ...pForm, name_hinglish: e.target.value })} placeholder="Reynolds 045 Gel Pen (Neela)" />
+          <Field
+            label={
+              <>
+                {t('inv.productNameHinglish')}
+                {chip('name_hinglish')}
+              </>
+            }
+          >
+            <Input
+              value={pForm.name_hinglish}
+              onChange={(e) => {
+                setPForm({ ...pForm, name_hinglish: e.target.value });
+                clearAuto('name_hinglish');
+              }}
+              className={autoCls('name_hinglish')}
+              placeholder="Reynolds 045 Gel Pen (Neela)"
+            />
           </Field>
           <Field label={t('inv.sku')}>
             <Input value={pForm.sku} onChange={(e) => setPForm({ ...pForm, sku: e.target.value })} placeholder="PEN-045B" />
           </Field>
-          <Field label={t('inv.barcode')} hint={t('det.hint')}>
+          <Field
+            label={
+              <>
+                {t('inv.barcode')}
+                {chip('barcode')}
+              </>
+            }
+            hint={t('det.hint')}
+          >
             <div className="flex gap-2">
-              <Input value={pForm.barcode} onChange={(e) => setPForm({ ...pForm, barcode: e.target.value })} placeholder="8901234567890" />
+              <Input
+                value={pForm.barcode}
+                onChange={(e) => {
+                  setPForm({ ...pForm, barcode: e.target.value });
+                  clearAuto('barcode');
+                }}
+                className={autoCls('barcode')}
+                placeholder="8901234567890"
+              />
               <Button type="button" variant="secondary" size="sm" onClick={() => setScanOpen(true)} className="shrink-0">
                 <ScanLine className="h-4 w-4" />
                 {t('det.scan')}
               </Button>
             </div>
           </Field>
-          <Field label={t('pos.productImage')} hint={t('pos.imageHint')} className="sm:col-span-2">
-            <ImageUpload value={pForm.image_url} onChange={(v) => setPForm({ ...pForm, image_url: v })} />
+          <Field
+            label={
+              <>
+                {t('pos.productImage')}
+                {chip('image_url')}
+              </>
+            }
+            hint={t('pos.imageHint')}
+            className="sm:col-span-2"
+          >
+            <ImageUpload
+              value={pForm.image_url}
+              onChange={(v) => {
+                setPForm({ ...pForm, image_url: v });
+                clearAuto('image_url');
+              }}
+            />
           </Field>
-          <Field label={t('inv.category')}>
-            <Select value={pForm.category_id} onChange={(e) => setPForm({ ...pForm, category_id: e.target.value })}>
+          <Field
+            label={
+              <>
+                {t('inv.category')}
+                {chip('category_id')}
+              </>
+            }
+          >
+            <Select
+              value={pForm.category_id}
+              onChange={(e) => {
+                setPForm({ ...pForm, category_id: e.target.value });
+                clearAuto('category_id');
+              }}
+              className={autoCls('category_id')}
+            >
               <option value="">—</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -902,11 +1045,43 @@ export default function Inventory() {
               ))}
             </Select>
           </Field>
-          <Field label={t('inv.gst')}>
-            <Input type="number" step="0.01" value={pForm.gst_percent} onChange={(e) => setPForm({ ...pForm, gst_percent: e.target.value })} />
+          <Field
+            label={
+              <>
+                {t('inv.gst')}
+                {chip('gst_percent')}
+              </>
+            }
+          >
+            <Input
+              type="number"
+              step="0.01"
+              value={pForm.gst_percent}
+              onChange={(e) => {
+                setPForm({ ...pForm, gst_percent: e.target.value });
+                clearAuto('gst_percent');
+              }}
+              className={autoCls('gst_percent')}
+            />
           </Field>
-          <Field label={t('inv.hsn')} hint={t('rep.hsn')}>
-            <Input value={pForm.hsn} onChange={(e) => setPForm({ ...pForm, hsn: e.target.value })} placeholder="9608" />
+          <Field
+            label={
+              <>
+                {t('inv.hsn')}
+                {chip('hsn')}
+              </>
+            }
+            hint={t('rep.hsn')}
+          >
+            <Input
+              value={pForm.hsn}
+              onChange={(e) => {
+                setPForm({ ...pForm, hsn: e.target.value });
+                clearAuto('hsn');
+              }}
+              className={autoCls('hsn')}
+              placeholder="9608"
+            />
           </Field>
           <label className="flex items-start gap-2 pt-5 text-sm font-semibold text-slate-600 sm:col-span-2">
             <input
