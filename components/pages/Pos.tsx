@@ -28,6 +28,7 @@ import {
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, cn } from '../ui';
 import { ReceiptModal } from '../Receipt';
 import Scanner from '../Scanner';
+import ScanDetect from '../ScanDetect';
 import { ImageUpload } from '../ImageUpload';
 import { useApp } from '../../lib/app-context';
 import { useI18n, type TKey } from '../../lib/i18n';
@@ -111,6 +112,10 @@ export default function Pos() {
 
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<{ sale: Sale; items: SaleItem[] } | null>(null);
+
+  /** a scanned code we don't know yet — resolve it, then save + add to the bill */
+  const [detectCode, setDetectCode] = useState('');
+  const [detectOpen, setDetectOpen] = useState(false);
 
   // camera scanner + quick add product
   const [cartOpen, setCartOpen] = useState(false);
@@ -319,9 +324,8 @@ export default function Pos() {
       );
       if (!found) {
         setScanOpen(false);
-        setQuick({ ...emptyQuick, barcode: clean });
-        setQuickOpen(true);
-        toast(t('pos.scanNotFound', { code: clean }), 'info');
+        setDetectCode(clean);
+        setDetectOpen(true);
         return;
       }
       setCart((prev) => {
@@ -336,6 +340,22 @@ export default function Pos() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [products, toast, t, tier, priceOf]
   );
+
+  /** the detect modal saved a brand-new product — pull it in and put it on the bill */
+  const onDetectedSaved = async (productId: string, result: { name?: string | null; hsn?: string | null; gst_percent?: number | null }) => {
+    try {
+      await load();
+      const fresh = (await listProducts(shop.id)).find((p) => p.id === productId);
+      if (fresh) {
+        setCart((prev) => [...prev, { product: fresh, qty: 1, unit_price: priceOf(fresh, tier), tier }]);
+        toast(t('pos.scanAdded', { name: fresh.name }), 'info');
+      } else {
+        toast(t('det.saved', { name: result.name || '' }), 'info');
+      }
+    } catch {
+      /* product exists — the next list refresh picks it up */
+    }
+  };
 
   const submitQuickAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1386,6 +1406,12 @@ export default function Pos() {
 
       {/* camera scanner */}
       <Scanner open={scanOpen} onClose={() => setScanOpen(false)} onDetected={handleDetected} />
+      <ScanDetect
+        open={detectOpen}
+        code={detectCode}
+        onClose={() => setDetectOpen(false)}
+        onSaved={onDetectedSaved}
+      />
 
       {/* quick add product */}
       <Modal

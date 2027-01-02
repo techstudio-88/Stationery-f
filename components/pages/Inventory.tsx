@@ -11,6 +11,7 @@ import {
   Package,
   Pencil,
   Plus,
+  ScanLine,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -30,6 +31,7 @@ import {
   cn,
 } from '../ui';
 import { ImageUpload } from '../ImageUpload';
+import Scanner from '../Scanner';
 import { useApp } from '../../lib/app-context';
 import { useI18n } from '../../lib/i18n';
 import {
@@ -44,6 +46,7 @@ import {
   saveProduct,
 } from '../../lib/db';
 import { fmtDateTime, inr, num } from '../../lib/format';
+import { lookupCode } from '../../lib/lookup';
 import type { Category, Product, StockMovement, Supplier } from '../../lib/types';
 
 const UNITS = ['pcs', 'dozens', 'box', 'pack', 'set', 'ream', 'roll', 'kg'] as const;
@@ -135,6 +138,9 @@ export default function Inventory() {
 
   const [catModal, setCatModal] = useState(false);
 
+  /* scan a barcode and let the product database fill the form */
+  const [scanOpen, setScanOpen] = useState(false);
+
   /* CSV / Excel bulk import */
   const [impOpen, setImpOpen] = useState(false);
   const [impText, setImpText] = useState('');
@@ -213,6 +219,27 @@ export default function Inventory() {
     });
     setProductModal(true);
   };
+
+  /** a code was scanned in the product form — try to identify it and fill the blanks */
+  const onScanFill = useCallback(
+    async (code: string) => {
+      const clean = code.trim();
+      if (!clean) return;
+      setPForm((f) => ({ ...f, barcode: clean }));
+      const out = await lookupCode(shop.id, clean);
+      setPForm((f) => ({
+        ...f,
+        barcode: clean,
+        name: f.name || out.name || '',
+        image_url: f.image_url || out.image || '',
+        hsn: f.hsn || out.hsn || '',
+        gst_percent: out.gst_percent != null ? String(out.gst_percent) : f.gst_percent,
+      }));
+      if (out.found && out.name) toast(`${t('det.detected')} · ${out.name}`, 'info');
+      else toast(t('det.notFound'), 'info');
+    },
+    [shop.id, t, toast]
+  );
 
   const saveProductForm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -832,8 +859,14 @@ export default function Inventory() {
           <Field label={t('inv.sku')}>
             <Input value={pForm.sku} onChange={(e) => setPForm({ ...pForm, sku: e.target.value })} placeholder="PEN-045B" />
           </Field>
-          <Field label={t('inv.barcode')}>
-            <Input value={pForm.barcode} onChange={(e) => setPForm({ ...pForm, barcode: e.target.value })} placeholder="8901234567890" />
+          <Field label={t('inv.barcode')} hint={t('det.hint')}>
+            <div className="flex gap-2">
+              <Input value={pForm.barcode} onChange={(e) => setPForm({ ...pForm, barcode: e.target.value })} placeholder="8901234567890" />
+              <Button type="button" variant="secondary" size="sm" onClick={() => setScanOpen(true)} className="shrink-0">
+                <ScanLine className="h-4 w-4" />
+                {t('det.scan')}
+              </Button>
+            </div>
           </Field>
           <Field label={t('pos.productImage')} hint={t('pos.imageHint')} className="sm:col-span-2">
             <ImageUpload value={pForm.image_url} onChange={(v) => setPForm({ ...pForm, image_url: v })} />
@@ -920,6 +953,8 @@ export default function Inventory() {
           </label>
         </form>
       </Modal>
+
+      <Scanner open={scanOpen} onClose={() => setScanOpen(false)} onDetected={onScanFill} continuous={false} />
 
       {/* --------------------------- adjust modal --------------------------- */}
       <Modal
