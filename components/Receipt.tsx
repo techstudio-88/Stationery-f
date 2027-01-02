@@ -2,10 +2,18 @@
 
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { Printer } from 'lucide-react';
+import { Download, Printer, Share2 } from 'lucide-react';
 import { Button, Modal } from './ui';
 import { useI18n } from '../lib/i18n';
 import { fmtDate, fmtDateTime, inr, num } from '../lib/format';
+import {
+  downloadReceiptHtml,
+  printReceiptHtml,
+  receiptHtml,
+  receiptLabels,
+  receiptText,
+  shareReceipt,
+} from '../lib/receipt-print';
 import type { Sale, SaleItem, Shop } from '../lib/types';
 
 export function Receipt({
@@ -148,8 +156,13 @@ export function ReceiptModal({
   sale: Sale | null;
   items: SaleItem[];
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   if (!sale) return null;
+
+  const labels = receiptLabels(t as unknown as (k: string) => string);
+  const html = receiptHtml(shop, sale, items, labels, lang);
+  const text = receiptText(shop, sale, items, labels, lang);
+
   return (
     <>
       <Modal
@@ -159,15 +172,28 @@ export function ReceiptModal({
         sub={`${sale.invoice_no} · ${inr(sale.grand_total)}`}
         size="sm"
         footer={
-          <>
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
             <Button variant="secondary" onClick={onClose}>
               {t('receipt.close')}
             </Button>
-            <Button onClick={() => window.print()}>
-              <Printer className="h-4 w-4" />
-              {t('receipt.printBtn')}
+            <Button variant="secondary" onClick={() => downloadReceiptHtml(sale.invoice_no, html)}>
+              <Download className="h-4 w-4" />
+              {t('receipt.download')}
             </Button>
-          </>
+            <Button variant="secondary" onClick={() => shareReceipt(text, `${shop.name} · ${sale.invoice_no}`)}>
+              <Share2 className="h-4 w-4" />
+              {t('receipt.share')}
+            </Button>
+            <Button
+              onClick={() => {
+                // opens a standalone print tab (works on mobile); falls back to window.print()
+                if (!printReceiptHtml(html)) window.print();
+              }}
+            >
+              <Printer className="h-4 w-4" />
+              {t('receipt.printPdf')}
+            </Button>
+          </div>
         }
       >
         <div className="print:hidden rounded-2xl bg-slate-100 p-3">

@@ -28,6 +28,7 @@ import {
   Tabs,
   cn,
 } from '../ui';
+import { ImageUpload } from '../ImageUpload';
 import { useApp } from '../../lib/app-context';
 import { useI18n } from '../../lib/i18n';
 import {
@@ -56,6 +57,7 @@ interface ProductForm {
   name_hinglish: string;
   sku: string;
   barcode: string;
+  image_url: string;
   category_id: string;
   supplier_id: string;
   unit: string;
@@ -75,6 +77,7 @@ const emptyProduct: ProductForm = {
   name_hinglish: '',
   sku: '',
   barcode: '',
+  image_url: '',
   category_id: '',
   supplier_id: '',
   unit: 'pcs',
@@ -178,6 +181,7 @@ export default function Inventory() {
       name_hinglish: p.name_hinglish || '',
       sku: p.sku || '',
       barcode: p.barcode || '',
+      image_url: p.image_url || '',
       category_id: p.category_id || '',
       supplier_id: p.supplier_id || '',
       unit: p.unit,
@@ -204,6 +208,7 @@ export default function Inventory() {
         name_hinglish: pForm.name_hinglish.trim() || null,
         sku: pForm.sku.trim() || null,
         barcode: pForm.barcode.trim() || null,
+        image_url: pForm.image_url || null,
         category_id: pForm.category_id || null,
         supplier_id: pForm.supplier_id || null,
         unit: pForm.unit,
@@ -417,12 +422,17 @@ export default function Inventory() {
                       <tr key={p.id} className="border-b border-slate-50 transition hover:bg-slate-50/60">
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-2.5">
-                            <span
-                              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[10px] font-black text-white"
-                              style={{ background: p.category_id ? catMap.get(p.category_id)?.color || '#94a3b8' : '#cbd5e1' }}
-                            >
-                              {tp(p).slice(0, 2).toUpperCase()}
-                            </span>
+                            {p.image_url ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={p.image_url} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-slate-200" />
+                            ) : (
+                              <span
+                                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[10px] font-black text-white"
+                                style={{ background: p.category_id ? catMap.get(p.category_id)?.color || '#94a3b8' : '#cbd5e1' }}
+                              >
+                                {tp(p).slice(0, 2).toUpperCase()}
+                              </span>
+                            )}
                             <div className="min-w-0">
                               <p className="max-w-[220px] truncate font-bold text-slate-800">{tp(p)}</p>
                               <p className="text-[10px] text-slate-400">
@@ -612,6 +622,9 @@ export default function Inventory() {
           </Field>
           <Field label={t('inv.barcode')}>
             <Input value={pForm.barcode} onChange={(e) => setPForm({ ...pForm, barcode: e.target.value })} placeholder="8901234567890" />
+          </Field>
+          <Field label={t('pos.productImage')} hint={t('pos.imageHint')} className="sm:col-span-2">
+            <ImageUpload value={pForm.image_url} onChange={(v) => setPForm({ ...pForm, image_url: v })} />
           </Field>
           <Field label={t('inv.category')}>
             <Select value={pForm.category_id} onChange={(e) => setPForm({ ...pForm, category_id: e.target.value })}>

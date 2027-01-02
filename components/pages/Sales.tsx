@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Eye, ReceiptText, Search, Trash2 } from 'lucide-react';
+import { Eye, Printer, ReceiptText, Search, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, EmptyState, Input, PageHeader, Spinner, StatCard, cn } from '../ui';
 import { ReceiptModal } from '../Receipt';
+import { printReceiptHtml, receiptHtml, receiptLabels } from '../../lib/receipt-print';
 import { useApp } from '../../lib/app-context';
 import { useI18n } from '../../lib/i18n';
 import { deleteSale, getSaleItems, listSales } from '../../lib/db';
@@ -50,6 +51,17 @@ export default function Sales() {
 
   const totalSales = filtered.reduce((s, x) => s + Number(x.grand_total), 0);
   const totalDue = filtered.reduce((s, x) => s + Number(x.due_amount), 0);
+
+  const printSale = async (s: Sale) => {
+    try {
+      const items = await getSaleItems(s.id);
+      const labels = receiptLabels(t as unknown as (k: string) => string);
+      const ok = printReceiptHtml(receiptHtml(shop, s, items, labels, lang));
+      if (!ok) toast(t('receipt.printHint'), 'info');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
 
   const openReceipt = async (s: Sale) => {
     setReceiptSale(s);
@@ -140,6 +152,9 @@ export default function Sales() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex justify-end gap-1">
+                        <button onClick={() => printSale(s)} className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600" title={t('receipt.printPdf')}>
+                          <Printer className="h-4 w-4" />
+                        </button>
                         <button onClick={() => openReceipt(s)} className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600" title={t('sales.viewReceipt')}>
                           <Eye className="h-4 w-4" />
                         </button>
