@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   BarChart3,
+  Boxes,
   Globe,
   LayoutDashboard,
   LogOut,
@@ -32,12 +33,14 @@ import Expenses from './pages/Expenses';
 import Reports from './pages/Reports';
 import Sales from './pages/Sales';
 import SettingsPage from './pages/Settings';
+import Racks from './pages/Racks';
 
 export type PageId =
   | 'dashboard'
   | 'pos'
   | 'sales'
   | 'inventory'
+  | 'racks'
   | 'purchases'
   | 'customers'
   | 'team'
@@ -62,6 +65,7 @@ const NAV: NavItem[] = [
   { id: 'pos', labelKey: 'nav.pos', icon: ShoppingCart, roles: SELLERS, group: 'sell' },
   { id: 'sales', labelKey: 'nav.sales', icon: ReceiptText, roles: ALL, group: 'sell' },
   { id: 'inventory', labelKey: 'nav.inventory', icon: Package, roles: ALL, group: 'stock' },
+  { id: 'racks', labelKey: 'nav.racks', icon: Boxes, roles: ALL, group: 'stock' },
   { id: 'purchases', labelKey: 'nav.purchases', icon: Truck, roles: STAFF_ONLY, group: 'stock' },
   { id: 'customers', labelKey: 'nav.customers', icon: Users, roles: ALL, group: 'people' },
   { id: 'team', labelKey: 'nav.team', icon: UserCog, roles: STAFF_ONLY, group: 'people' },
@@ -243,6 +247,7 @@ export default function AppShell() {
             {activePage === 'pos' && <Pos />}
             {activePage === 'sales' && <Sales />}
             {activePage === 'inventory' && <Inventory />}
+            {activePage === 'racks' && <Racks />}
             {activePage === 'purchases' && <Purchases />}
             {activePage === 'customers' && <Customers />}
             {activePage === 'team' && <Team />}

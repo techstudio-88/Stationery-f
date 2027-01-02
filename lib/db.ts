@@ -13,6 +13,7 @@ import type {
   Expense,
   Kit,
   Product,
+  Rack,
   SaleReturn,
   Profile,
   PaymentReminder,
@@ -203,6 +204,50 @@ export async function listReturns(shopId: string): Promise<SaleReturn[]> {
   );
 }
 
+/* ------------------------------ racks ------------------------------ */
+
+export async function listRacks(shopId: string): Promise<Rack[]> {
+  const { data, error } = await supabase.from('racks').select('*').eq('shop_id', shopId).order('sort_order').order('code');
+  if (error) throw new Error(error.message);
+  return (data || []) as Rack[];
+}
+
+export async function saveRack(shopId: string, r: Partial<Rack> & { code: string }) {
+  const payload = {
+    shop_id: shopId,
+    code: r.code.trim().toUpperCase(),
+    name: r.name?.trim() || null,
+    zone: r.zone?.trim() || null,
+    sort_order: r.sort_order ?? 0,
+    is_active: r.is_active ?? true,
+  };
+  if (r.id) {
+    const { error } = await supabase.from('racks').update(payload).eq('id', r.id);
+    okVoid({ error });
+    return r.id;
+  }
+  const { data, error } = await supabase.from('racks').insert(payload).select('id').single();
+  okVoid({ error });
+  return (data as { id: string } | null)?.id ?? '';
+}
+
+export async function deleteRack(id: string) {
+  const { error } = await supabase.from('racks').delete().eq('id', id);
+  okVoid({ error });
+}
+
+/** put a product on a rack (null takes it off) */
+export async function assignRack(productId: string, rackId: string | null) {
+  const { error } = await supabase.from('products').update({ rack_id: rackId }).eq('id', productId);
+  okVoid({ error });
+}
+
+/** one-tap photo backfill: only touches the image column */
+export async function setProductImage(productId: string, url: string | null) {
+  const { error } = await supabase.from('products').update({ image_url: url }).eq('id', productId);
+  okVoid({ error });
+}
+
 /* ------------------------------ kits ------------------------------ */
 export async function listKits(shopId: string): Promise<Kit[]> {
   const { data, error } = await supabase.from('kits').select('*').eq('shop_id', shopId).order('name');
@@ -246,6 +291,7 @@ export async function saveProduct(shopId: string, p: Partial<Product> & { name: 
     gst_percent: Number(p.gst_percent ?? 0),
     min_stock: Number(p.min_stock ?? 5),
     is_active: p.is_active ?? true,
+    ...(p.rack_id !== undefined ? { rack_id: p.rack_id } : {}),
   };
   if (p.id) {
     const { error } = await supabase.from('products').update(payload).eq('id', p.id);

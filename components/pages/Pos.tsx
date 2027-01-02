@@ -44,13 +44,16 @@ import {
   listHeldBills,
   listKits,
   listProducts,
+  listRacks,
   saveHeldBill,
   saveProduct,
 } from '../../lib/db';
 import { inr, num } from '../../lib/format';
 import { upiUri } from '../UpiPay';
+import { lookupCode } from '../../lib/lookup';
+import { namesFromLatin } from '../../lib/translit';
 import { printReceiptHtml, quotationHtml, receiptLabels } from '../../lib/receipt-print';
-import type { Category, Customer, HeldBillRow, Kit, Payment, PriceTier, Product, Sale, SaleItem } from '../../lib/types';
+import type { Category, Customer, HeldBillRow, Kit, Payment, PriceTier, Product, Rack, Sale, SaleItem } from '../../lib/types';
 
 /* offline sale queue: bills are kept on the phone and replayed when the net returns */
 const QUEUE_KEY = 'kk_sale_queue';
@@ -110,6 +113,7 @@ export default function Pos() {
   const [held, setHeld] = useState<HeldBillRow[]>([]);
   const [heldOpen, setHeldOpen] = useState(false);
   const [kits, setKits] = useState<Kit[]>([]);
+  const [racks, setRacks] = useState<Rack[]>([]);
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [upiQr, setUpiQr] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
@@ -120,6 +124,59 @@ export default function Pos() {
   /** a scanned code we don't know yet — resolve it, then save + add to the bill */
   const [detectCode, setDetectCode] = useState('');
   const [detectOpen, setDetectOpen] = useState(false);
+  /** which quick-add boxes were filled by a scan (amber highlight, editable) */
+  const [quickAuto, setQuickAuto] = useState<Record<string, boolean>>({});
+  const quickAutoCls = (f: string) => (quickAuto[f] ? 'bg-amber-50 ring-2 ring-amber-300 focus:ring-amber-400' : '');
+  const quickClear = (f: string) => setQuickAuto((a) => (a[f] ? { ...a, [f]: false } : a));
+  const quickChip = (f: string) =>
+    quickAuto[f] ? (
+      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-black tracking-wide text-amber-700 uppercase">auto</span>
+    ) : null;
+  /** scan while the quick-add form is open: fill what we can, leave prices alone */
+  const scanQuickAdd = async (code: string) => {
+    const clean = code.trim();
+    if (!clean) return;
+    const out = await lookupCode(shop.id, clean);
+    const patch: Partial<typeof emptyQuick> = { barcode: clean };
+    const flags: Record<string, boolean> = { barcode: true };
+    if (out.name) {
+      const names = namesFromLatin(out.name, out.name_hi);
+      if (!quick.name.trim()) {
+        patch.name = names.name;
+        flags.name = true;
+      }
+      if (!quick.name_hi.trim() && names.name_hi) {
+        patch.name_hi = names.name_hi;
+        flags.name_hi = true;
+      }
+      if (!quick.name_hinglish.trim() && names.name_hinglish) {
+        patch.name_hinglish = names.name_hinglish;
+        flags.name_hinglish = true;
+      }
+      if (!quick.image_url && out.image) {
+        patch.image_url = out.image;
+        flags.image_url = true;
+      }
+      if (!quick.hsn.trim() && out.hsn) {
+        patch.hsn = out.hsn;
+        flags.hsn = true;
+      }
+      if (out.gst_percent != null) {
+        patch.gst_percent = String(out.gst_percent);
+        flags.gst_percent = true;
+      }
+      if (!quick.category_id && out.category) {
+        const hit = categories.find((c) => c.name.toLowerCase() === String(out.category).toLowerCase());
+        if (hit) {
+          patch.category_id = hit.id;
+          flags.category_id = true;
+        }
+      }
+    }
+    setQuick((q) => ({ ...q, ...patch }));
+    setQuickAuto(flags);
+    toast(out.found && out.name ? `${t('det.detected')} · ${out.name}` : t('det.notFound'), 'info');
+  };
 
   // camera scanner + quick add product
   const [cartOpen, setCartOpen] = useState(false);
@@ -127,6 +184,8 @@ export default function Pos() {
   const [quickOpen, setQuickOpen] = useState(false);
   const [quick, setQuick] = useState({
     name: '',
+    name_hi: '',
+    name_hinglish: '',
     sale_price: '',
     sale_price_r: '',
     sale_price_w: '',
@@ -137,11 +196,14 @@ export default function Pos() {
     stock: '1',
     unit: 'pcs',
     category_id: '',
+    rack_id: '',
     barcode: '',
     image_url: '',
   });
   const emptyQuick = {
     name: '',
+    name_hi: '',
+    name_hinglish: '',
     sale_price: '',
     sale_price_r: '',
     sale_price_w: '',
@@ -152,6 +214,7 @@ export default function Pos() {
     stock: '1',
     unit: 'pcs',
     category_id: '',
+    rack_id: '',
     barcode: '',
     image_url: '',
   };
@@ -159,18 +222,20 @@ export default function Pos() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [p, c, cu, k, hb] = await Promise.all([
+      const [p, c, cu, k, hb, rk] = await Promise.all([
         listProducts(shop.id),
         listCategories(shop.id),
         listCustomers(shop.id),
         listKits(shop.id),
         listHeldBills(shop.id),
+        listRacks(shop.id).catch(() => [] as Rack[]),
       ]);
       setProducts(p);
       setCategories(c);
       setCustomers(cu);
       setKits(k);
       setHeld(hb);
+      setRacks(rk);
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -193,6 +258,8 @@ export default function Pos() {
   }, [cartOpen]);
 
   const services = useMemo(() => products.filter((p) => p.is_service), [products]);
+  const rackMap = useMemo(() => new Map(racks.map((r) => [r.id, r.code])), [racks]);
+  const rackCode = (p: Product) => (p.rack_id ? `[${rackMap.get(p.rack_id) || '—'}] ` : '');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -321,6 +388,12 @@ export default function Pos() {
   const handleDetected = useCallback(
     (code: string) => {
       const clean = code.trim();
+      if (quickOpen) {
+        // scanning while the quick-add form is open → fill the form instead of the cart
+        setScanOpen(false);
+        void scanQuickAdd(clean);
+        return;
+      }
       const found = products.find(
         (p) =>
           (p.barcode || '').trim().toLowerCase() === clean.toLowerCase() ||
@@ -342,7 +415,8 @@ export default function Pos() {
       toast(t('pos.scanAdded', { name: found.name }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [products, toast, t, tier, priceOf]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [products, toast, t, tier, priceOf, quickOpen, quick]
   );
 
   /** the detect modal saved a brand-new product — pull it in and put it on the bill */
@@ -368,10 +442,13 @@ export default function Pos() {
     try {
       await saveProduct(shop.id, {
         name: quick.name.trim(),
+        name_hi: quick.name_hi.trim() || null,
+        name_hinglish: quick.name_hinglish.trim() || null,
         sku: null,
         barcode: quick.barcode.trim() || null,
         image_url: quick.image_url || null,
         category_id: quick.category_id || null,
+        rack_id: quick.rack_id || null,
         unit: quick.unit,
         purchase_price: Number(quick.purchase_price) || 0,
         sale_price: Number(quick.sale_price) || 0,
@@ -1243,6 +1320,7 @@ export default function Pos() {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13px] font-bold text-slate-800">{tp(p)}</span>
                         <span className="block truncate text-[11px] text-slate-400">
+                          {rackCode(p)}
                           {p.sku || p.unit}
                           {p.is_service ? ` · ${t('pos.service')}` : ''}
                         </span>
@@ -1289,7 +1367,10 @@ export default function Pos() {
                     </div>
                     <div>
                       <p className="line-clamp-2 min-h-[2.4em] text-[13px] leading-snug font-bold text-slate-800">{tp(p)}</p>
-                      <p className="mt-0.5 truncate text-[11px] text-slate-400">{p.sku || p.unit}</p>
+                      <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                        {rackCode(p)}
+                        {p.sku || p.unit}
+                      </p>
                     </div>
                     <div className="mt-2.5 flex items-end justify-between gap-1">
                       <span className="flex flex-col items-start">
@@ -1437,8 +1518,59 @@ export default function Pos() {
         }
       >
         <form id="quick-product-form" onSubmit={submitQuickAdd} className="grid gap-3.5 sm:grid-cols-2">
-          <Field label={t('inv.productName')} required className="sm:col-span-2">
-            <Input value={quick.name} onChange={(e) => setQuick({ ...quick, name: e.target.value })} placeholder="Reynolds 045 Gel Pen (Blue)" />
+          <Field
+            label={
+              <>
+                {t('inv.productName')}
+                {quickChip('name')}
+              </>
+            }
+            required
+            className="sm:col-span-2"
+          >
+            <Input
+              value={quick.name}
+              onChange={(e) => {
+                setQuick({ ...quick, name: e.target.value });
+                quickClear('name');
+              }}
+              className={quickAutoCls('name')}
+              placeholder="Reynolds 045 Gel Pen (Blue)"
+            />
+          </Field>
+          <Field
+            label={
+              <>
+                {t('inv.productNameHi')}
+                {quickChip('name_hi')}
+              </>
+            }
+          >
+            <Input
+              value={quick.name_hi}
+              onChange={(e) => {
+                setQuick({ ...quick, name_hi: e.target.value });
+                quickClear('name_hi');
+              }}
+              className={quickAutoCls('name_hi')}
+            />
+          </Field>
+          <Field
+            label={
+              <>
+                {t('inv.productNameHinglish')}
+                {quickChip('name_hinglish')}
+              </>
+            }
+          >
+            <Input
+              value={quick.name_hinglish}
+              onChange={(e) => {
+                setQuick({ ...quick, name_hinglish: e.target.value });
+                quickClear('name_hinglish');
+              }}
+              className={quickAutoCls('name_hinglish')}
+            />
           </Field>
           <Field label={t('inv.salePrice')} required>
             <Input type="number" min={0} step="0.01" value={quick.sale_price} onChange={(e) => setQuick({ ...quick, sale_price: e.target.value })} placeholder="20" />
@@ -1464,6 +1596,17 @@ export default function Pos() {
               ))}
             </Select>
           </Field>
+          <Field label={t('inv.rack')}>
+            <Select value={quick.rack_id} onChange={(e) => setQuick({ ...quick, rack_id: e.target.value })}>
+              <option value="">—</option>
+              {racks.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.code}
+                  {r.name ? ` · ${r.name}` : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field label={t('inv.category')}>
             <Select value={quick.category_id} onChange={(e) => setQuick({ ...quick, category_id: e.target.value })}>
               <option value="">—</option>
@@ -1474,14 +1617,68 @@ export default function Pos() {
               ))}
             </Select>
           </Field>
-          <Field label={t('inv.barcode')}>
-            <Input value={quick.barcode} onChange={(e) => setQuick({ ...quick, barcode: e.target.value })} placeholder="8901234567890" />
+          <Field
+            label={
+              <>
+                {t('inv.barcode')}
+                {quickChip('barcode')}
+              </>
+            }
+            hint={t('det.hint')}
+          >
+            <div className="flex gap-2">
+              <Input
+                value={quick.barcode}
+                onChange={(e) => {
+                  setQuick({ ...quick, barcode: e.target.value });
+                  quickClear('barcode');
+                }}
+                className={quickAutoCls('barcode')}
+                placeholder="8901234567890"
+              />
+              <Button type="button" variant="secondary" size="sm" onClick={() => setScanOpen(true)} className="shrink-0">
+                <Camera className="h-4 w-4" />
+                {t('det.scan')}
+              </Button>
+            </div>
           </Field>
-          <Field label={t('inv.gst')}>
-            <Input type="number" min={0} step="0.01" value={quick.gst_percent} onChange={(e) => setQuick({ ...quick, gst_percent: e.target.value })} />
+          <Field
+            label={
+              <>
+                {t('inv.gst')}
+                {quickChip('gst_percent')}
+              </>
+            }
+          >
+            <Input
+              type="number"
+              min={0}
+              step="0.01"
+              value={quick.gst_percent}
+              onChange={(e) => {
+                setQuick({ ...quick, gst_percent: e.target.value });
+                quickClear('gst_percent');
+              }}
+              className={quickAutoCls('gst_percent')}
+            />
           </Field>
-          <Field label={t('inv.hsn')}>
-            <Input value={quick.hsn} onChange={(e) => setQuick({ ...quick, hsn: e.target.value })} placeholder="9608" />
+          <Field
+            label={
+              <>
+                {t('inv.hsn')}
+                {quickChip('hsn')}
+              </>
+            }
+          >
+            <Input
+              value={quick.hsn}
+              onChange={(e) => {
+                setQuick({ ...quick, hsn: e.target.value });
+                quickClear('hsn');
+              }}
+              className={quickAutoCls('hsn')}
+              placeholder="9608"
+            />
           </Field>
           <label className="flex items-center gap-2 pt-5 text-xs font-semibold text-slate-600 sm:col-span-2">
             <input

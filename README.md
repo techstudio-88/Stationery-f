@@ -37,6 +37,8 @@ Built with **Next.js 15 (App Router) + React 19 + Tailwind CSS 4 + Supabase** (A
 | **Customers** | WhatsApp udhaar reminder (pre-filled message), credit-limit over-limit warning at the counter |
 | **Reports** | Season reorder list (30-day cover), dead stock (60+ days unsold), HSN/GST summary |
 | **Settings** | UPI ID, receipt paper size (58 mm / 80 mm / A4) |
+| **Rack management** | New **Racks** page: racks/shelves with a code (A1, B2, Counter…), name and zone; tap products to **Assign** them to a rack or **Remove** them; scan a product's barcode to assign/remove instantly; rack chip shows how many products sit on it; *Print all rack labels* prints a Code-128 label per shelf; **Edit layout** renames/deletes racks (products just come off the shelf); **Export CSV / Import CSV** bulk-assign (`barcode,sku,name,rack_code` — export, edit in Excel, import back); rack code prefix (`[A1]`) on every POS product card and Inventory row so you know where to look |
+| **Product photos** | *Fetch product photos* in Inventory looks up every product that has a barcode but no photo (4 at a time, progress on the button) and saves the image URL; POS quick-add and Inventory's scan dialog also auto-fill the photo, HSN, GST, category and all three names when a barcode is scanned |
 
 ## 👥 Roles (enforced by Postgres Row Level Security)
 
@@ -101,11 +103,14 @@ existing shop as staff with the owner's 6-letter invite code (*Staff join* tab).
 | `set_staff_status(profile, role, active)` | Owner-only role/activation change, syncs employee row |
 | `daily_sales(from, to)` / `top_products(from, to, limit)` | Report aggregates |
 
-**Later tables:** `held_bills`, `sale_returns`, `kits`, `scan_cache`, `shop_archive` (service-role only).
+**Later tables:** `held_bills`, `sale_returns`, `kits`, `scan_cache`, `racks` (code/name/zone per shelf,
+unique per shop), `shop_archive` (service-role only). `products.rack_id` points at `racks.id`
+(`ON DELETE SET NULL`), so deleting a rack never deletes a product.
 
 **Migrations live in `supabase/migrations/`** — `001_counter_upgrades.sql` (columns, tables, RLS)
 and `002_rpc_rules.sql` (`create_sale`, `create_return`, `purge_expired_shops_internal`,
-`admin_archive_*`) and `003_scan_cache.sql` (the "remember what this code is" table). All are
+`admin_archive_*`), `003_scan_cache.sql` (the "remember what this code is" table) and
+`004_racks.sql` (`racks` table + `products.rack_id` + 4 RLS policies). All are
 idempotent and mirror exactly what is applied on the live project.
 
 **Invoices** are numbered `<prefix>-YYMMDD-<seq>` from a shared sequence; prices are GST-inclusive
