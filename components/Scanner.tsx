@@ -5,6 +5,17 @@ import { Camera, ScanLine } from 'lucide-react';
 import { Button, Modal } from './ui';
 import { useI18n } from '../lib/i18n';
 
+type QrInstance = {
+  start: (
+    cam: { facingMode: string },
+    cfg: Record<string, unknown>,
+    ok: (text: string) => void,
+    bad: () => void
+  ) => Promise<void>;
+  stop: () => Promise<void>;
+};
+type QrCtor = new (id: string) => QrInstance;
+
 /**
  * Camera barcode / QR scanner for the POS (html5-qrcode, loaded lazily so it
  * never runs on the server). Works on Android Chrome, iOS Safari and desktop.
@@ -21,7 +32,7 @@ export default function Scanner({
   const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const scannerRef = useRef<{ stop: () => Promise<void> } | null>(null);
+  const scannerRef = useRef<QrInstance | null>(null);
   const doneRef = useRef(false);
 
   useEffect(() => {
@@ -34,20 +45,15 @@ export default function Scanner({
     (async () => {
       try {
         const mod = (await import('html5-qrcode')) as unknown as {
-          Html5Qrcode: new (id: string) => {
-            start: (
-              cam: { facingMode: string },
-              cfg: Record<string, unknown>,
-              ok: (text: string) => void,
-              bad: () => void
-            ) => Promise<void>;
-            stop: () => Promise<void>;
-          };
+          Html5Qrcode?: QrCtor;
+          default?: { Html5Qrcode?: QrCtor };
         };
         if (cancelled) return;
+        const Qr = mod.Html5Qrcode ?? mod.default?.Html5Qrcode;
+        if (!Qr) throw new Error('no scanner export');
         const el = document.getElementById('kk-scanner-region');
         if (!el) return;
-        const scanner = new mod.Html5Qrcode('kk-scanner-region');
+        const scanner = new Qr('kk-scanner-region');
         scannerRef.current = scanner;
         await scanner.start(
           { facingMode: 'environment' },
