@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Banknote,
   Camera,
+  ChevronDown,
   CreditCard,
   HandCoins,
   Minus,
@@ -114,6 +116,16 @@ export default function Pos() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /* keep the page behind the cart sheet from scrolling */
+  useEffect(() => {
+    if (!cartOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [cartOpen]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -345,6 +357,238 @@ export default function Pos() {
     );
   }
 
+  /* the cart card renders once on desktop and inside a portalled bottom sheet on phones */
+  const cartCard = (
+  <Card className="h-fit p-4 lg:sticky lg:top-20">
+    <div className="mb-2 flex items-center justify-between lg:hidden">
+      <p className="text-[11px] font-bold text-slate-400">{t('pos.cart')}</p>
+      <button
+        onClick={() => setCartOpen(false)}
+        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+        aria-label={t('receipt.close')}
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+    <div className="mb-3 flex items-center justify-between">
+      <div className="flex items-center gap-2">
+        <h3 className="text-base font-extrabold text-slate-900">{t('pos.cart')}</h3>
+        {cartCount > 0 && <Badge tone="indigo">{t('pos.itemsInCart', { n: cartCount })}</Badge>}
+      </div>
+      {cart.length > 0 && (
+        <button onClick={holdBill} className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-indigo-600">
+          <PauseCircle className="h-3.5 w-3.5" /> {t('pos.hold')}
+        </button>
+      )}
+    </div>
+
+    {/* customer */}
+    <Field label={t('pos.customer')} className="mb-3">
+      <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+        <option value="">{t('common.walkIn')}</option>
+        {customers.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+            {Number(c.balance) > 0 ? ` — ${t('cus.owes')} ${inr(c.balance)}` : ''}
+          </option>
+        ))}
+      </Select>
+    </Field>
+
+    {/* lines */}
+    {cart.length === 0 ? (
+      <EmptyState icon={<ShoppingCart className="h-8 w-8" />} title={t('pos.emptyCart')} />
+    ) : (
+      <div className="thin-scroll mb-3 space-y-1.5 lg:max-h-64 lg:overflow-y-auto lg:pr-1">
+        {cart.map((l) => (
+          <div key={l.product.id} className="rounded-xl bg-slate-50 p-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 items-start gap-2">
+                {l.product.image_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={l.product.image_url}
+                    alt=""
+                    className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-slate-200"
+                  />
+                ) : null}
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-slate-800">{tp(l.product)}</p>
+                  <p className="text-[10px] text-slate-400">
+                    {inr(l.product.sale_price)} × {num(l.qty)}
+                    {Number(l.product.gst_percent) > 0 && ` · GST ${num(l.product.gst_percent)}%`}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-extrabold text-slate-800">
+                  {inr(l.qty * Number(l.product.sale_price))}
+                </span>
+                <button onClick={() => removeLine(l.product.id)} className="rounded-md p-1 text-slate-300 hover:bg-rose-50 hover:text-rose-500">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              <div className="flex items-center rounded-lg bg-white ring-1 ring-slate-200">
+                <button onClick={() => setQty(l.product.id, l.qty - 1)} className="p-1.5 text-slate-500 hover:text-indigo-600">
+                  <Minus className="h-3 w-3" />
+                </button>
+                <input
+                  type="number"
+                  min={1}
+                  max={Number(l.product.stock)}
+                  value={l.qty}
+                  onChange={(e) => setQty(l.product.id, Number(e.target.value) || 1)}
+                  className="w-12 border-x border-slate-200 py-1 text-center text-xs font-bold outline-none"
+                />
+                <button
+                  onClick={() => setQty(l.product.id, l.qty + 1)}
+                  disabled={l.qty >= Number(l.product.stock)}
+                  className="p-1.5 text-slate-500 hover:text-indigo-600 disabled:opacity-30"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
+              <span className="text-[10px] text-slate-400">
+                {t('pos.inStock', { n: num(l.product.stock) })}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+
+    {/* discount */}
+    <div className="mb-3 flex items-center gap-2">
+      <span className="text-xs font-semibold text-slate-500">{t('pos.discount')}</span>
+      <div className="relative flex-1">
+        <span className="absolute top-1/2 left-2.5 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
+        <Input
+          type="number"
+          min={0}
+          max={subtotal}
+          value={discount}
+          onChange={(e) => setDiscount(e.target.value)}
+          className="h-9 pl-6 text-right text-sm font-bold"
+        />
+      </div>
+    </div>
+
+    {/* totals */}
+    <div className="space-y-1.5 rounded-xl bg-slate-50 p-3 text-sm">
+      <div className="flex justify-between text-slate-500">
+        <span>{t('pos.subtotal')}</span>
+        <span className="font-semibold">{inr(subtotal)}</span>
+      </div>
+      {disc > 0 && (
+        <div className="flex justify-between text-emerald-600">
+          <span>{t('pos.discount')}</span>
+          <span className="font-semibold">− {inr(disc)}</span>
+        </div>
+      )}
+      <div className="flex justify-between text-xs text-slate-400">
+        <span>{t('pos.gstIncluded')}</span>
+        <span>{inr(taxIncluded)}</span>
+      </div>
+      <div className="flex items-baseline justify-between border-t border-slate-200 pt-2">
+        <span className="font-bold text-slate-700">{t('pos.grandTotal')}</span>
+        <span className="text-2xl font-black tracking-tight text-slate-900">{inr(grand)}</span>
+      </div>
+    </div>
+
+    {/* payment mode */}
+    <div className="mt-3">
+      <p className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-500 uppercase">{t('pos.paymentMode')}</p>
+      <div className="grid grid-cols-4 gap-1.5">
+        {modes.map((m) => (
+          <button
+            key={m.id}
+            onClick={() => {
+              setMode(m.id);
+              setPaid('');
+            }}
+            className={cn(
+              'flex flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-bold transition',
+              mode === m.id
+                ? 'bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm'
+                : 'bg-slate-100 text-slate-500 hover:bg-slate-200/70'
+            )}
+          >
+            {m.icon}
+            <span className="truncate">{m.label}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+
+    {/* paid / change */}
+    {mode === 'credit' ? (
+      <div className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+        {t('pos.creditNeedsCustomer')} · {t('pos.due')}: {inr(grand)}
+      </div>
+    ) : (
+      <div className="mt-3 space-y-2">
+        <Field label={t('pos.paid')}>
+          <Input
+            type="number"
+            min={0}
+            value={paid}
+            placeholder={String(grand)}
+            onChange={(e) => setPaid(e.target.value)}
+            className="h-10 text-right text-base font-extrabold"
+          />
+        </Field>
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            onClick={() => setPaid(String(grand))}
+            className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-200"
+          >
+            {t('pos.exact')}
+          </button>
+          {[50, 100, 500].map((x) => (
+            <button
+              key={x}
+              onClick={() => setPaid(String(grand + x))}
+              className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-200"
+            >
+              +₹{x}
+            </button>
+          ))}
+        </div>
+        {(change > 0 || due > 0) && (
+          <div className="flex gap-2">
+            {change > 0 && (
+              <div className="flex-1 rounded-xl bg-emerald-50 px-3 py-2 text-center">
+                <p className="text-[10px] font-bold text-emerald-600 uppercase">{t('pos.change')}</p>
+                <p className="text-base font-black text-emerald-700">{inr(change)}</p>
+              </div>
+            )}
+            {due > 0 && (
+              <div className="flex-1 rounded-xl bg-rose-50 px-3 py-2 text-center">
+                <p className="text-[10px] font-bold text-rose-600 uppercase">{t('pos.due')}</p>
+                <p className="text-base font-black text-rose-700">{inr(due)}</p>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    )}
+
+    <Input
+      value={notes}
+      onChange={(e) => setNotes(e.target.value)}
+      placeholder={t('pos.notesPlaceholder')}
+      className="mt-3 h-9 text-xs"
+    />
+
+    <Button size="lg" block className="mt-3" loading={busy} onClick={completeSale} disabled={!cart.length}>
+      <ShoppingCart className="h-4 w-4" />
+      {busy ? t('pos.completing') : `${t('pos.completeSale')} · ${inr(grand)}`}
+    </Button>
+  </Card>
+  );
+
   return (
     <div className="space-y-4 pb-24 lg:pb-0">
       <PageHeader
@@ -502,260 +746,64 @@ export default function Pos() {
           )}
         </div>
 
-        {/* cart — desktop: side panel · phone: slide-up sheet */}
-        <div
-          className={cn(
-            'min-w-0',
-            cartOpen
-              ? 'fixed inset-0 z-50 overflow-y-auto bg-slate-900/45 p-3 pt-4 pb-28 backdrop-blur-sm lg:static lg:z-auto lg:overflow-visible lg:bg-transparent lg:p-0 lg:backdrop-blur-none'
-              : 'hidden lg:block'
-          )}
-        >
-        <Card className="h-fit p-4 lg:sticky lg:top-20" id="pos-cart">
-          <div className="mb-2 flex items-center justify-between lg:hidden">
-            <p className="text-[11px] font-bold text-slate-400">{t('pos.cart')}</p>
-            <button
-              onClick={() => setCartOpen(false)}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
-              aria-label={t('receipt.close')}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <h3 className="text-base font-extrabold text-slate-900">{t('pos.cart')}</h3>
-              {cartCount > 0 && <Badge tone="indigo">{t('pos.itemsInCart', { n: cartCount })}</Badge>}
-            </div>
-            {cart.length > 0 && (
-              <button onClick={holdBill} className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-indigo-600">
-                <PauseCircle className="h-3.5 w-3.5" /> {t('pos.hold')}
-              </button>
-            )}
-          </div>
-
-          {/* customer */}
-          <Field label={t('pos.customer')} className="mb-3">
-            <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-              <option value="">{t('common.walkIn')}</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {Number(c.balance) > 0 ? ` — ${t('cus.owes')} ${inr(c.balance)}` : ''}
-                </option>
-              ))}
-            </Select>
-          </Field>
-
-          {/* lines */}
-          {cart.length === 0 ? (
-            <EmptyState icon={<ShoppingCart className="h-8 w-8" />} title={t('pos.emptyCart')} />
-          ) : (
-            <div className="thin-scroll mb-3 max-h-64 space-y-1.5 overflow-y-auto pr-1">
-              {cart.map((l) => (
-                <div key={l.product.id} className="rounded-xl bg-slate-50 p-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-start gap-2">
-                      {l.product.image_url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={l.product.image_url}
-                          alt=""
-                          className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-slate-200"
-                        />
-                      ) : null}
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-slate-800">{tp(l.product)}</p>
-                        <p className="text-[10px] text-slate-400">
-                          {inr(l.product.sale_price)} × {num(l.qty)}
-                          {Number(l.product.gst_percent) > 0 && ` · GST ${num(l.product.gst_percent)}%`}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-extrabold text-slate-800">
-                        {inr(l.qty * Number(l.product.sale_price))}
-                      </span>
-                      <button onClick={() => removeLine(l.product.id)} className="rounded-md p-1 text-slate-300 hover:bg-rose-50 hover:text-rose-500">
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="mt-2 flex items-center gap-2">
-                    <div className="flex items-center rounded-lg bg-white ring-1 ring-slate-200">
-                      <button onClick={() => setQty(l.product.id, l.qty - 1)} className="p-1.5 text-slate-500 hover:text-indigo-600">
-                        <Minus className="h-3 w-3" />
-                      </button>
-                      <input
-                        type="number"
-                        min={1}
-                        max={Number(l.product.stock)}
-                        value={l.qty}
-                        onChange={(e) => setQty(l.product.id, Number(e.target.value) || 1)}
-                        className="w-12 border-x border-slate-200 py-1 text-center text-xs font-bold outline-none"
-                      />
-                      <button
-                        onClick={() => setQty(l.product.id, l.qty + 1)}
-                        disabled={l.qty >= Number(l.product.stock)}
-                        className="p-1.5 text-slate-500 hover:text-indigo-600 disabled:opacity-30"
-                      >
-                        <Plus className="h-3 w-3" />
-                      </button>
-                    </div>
-                    <span className="text-[10px] text-slate-400">
-                      {t('pos.inStock', { n: num(l.product.stock) })}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* discount */}
-          <div className="mb-3 flex items-center gap-2">
-            <span className="text-xs font-semibold text-slate-500">{t('pos.discount')}</span>
-            <div className="relative flex-1">
-              <span className="absolute top-1/2 left-2.5 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
-              <Input
-                type="number"
-                min={0}
-                max={subtotal}
-                value={discount}
-                onChange={(e) => setDiscount(e.target.value)}
-                className="h-9 pl-6 text-right text-sm font-bold"
-              />
-            </div>
-          </div>
-
-          {/* totals */}
-          <div className="space-y-1.5 rounded-xl bg-slate-50 p-3 text-sm">
-            <div className="flex justify-between text-slate-500">
-              <span>{t('pos.subtotal')}</span>
-              <span className="font-semibold">{inr(subtotal)}</span>
-            </div>
-            {disc > 0 && (
-              <div className="flex justify-between text-emerald-600">
-                <span>{t('pos.discount')}</span>
-                <span className="font-semibold">− {inr(disc)}</span>
-              </div>
-            )}
-            <div className="flex justify-between text-xs text-slate-400">
-              <span>{t('pos.gstIncluded')}</span>
-              <span>{inr(taxIncluded)}</span>
-            </div>
-            <div className="flex items-baseline justify-between border-t border-slate-200 pt-2">
-              <span className="font-bold text-slate-700">{t('pos.grandTotal')}</span>
-              <span className="text-2xl font-black tracking-tight text-slate-900">{inr(grand)}</span>
-            </div>
-          </div>
-
-          {/* payment mode */}
-          <div className="mt-3">
-            <p className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-500 uppercase">{t('pos.paymentMode')}</p>
-            <div className="grid grid-cols-4 gap-1.5">
-              {modes.map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => {
-                    setMode(m.id);
-                    setPaid('');
-                  }}
-                  className={cn(
-                    'flex flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-bold transition',
-                    mode === m.id
-                      ? 'bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm'
-                      : 'bg-slate-100 text-slate-500 hover:bg-slate-200/70'
-                  )}
-                >
-                  {m.icon}
-                  <span className="truncate">{m.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* paid / change */}
-          {mode === 'credit' ? (
-            <div className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
-              {t('pos.creditNeedsCustomer')} · {t('pos.due')}: {inr(grand)}
-            </div>
-          ) : (
-            <div className="mt-3 space-y-2">
-              <Field label={t('pos.paid')}>
-                <Input
-                  type="number"
-                  min={0}
-                  value={paid}
-                  placeholder={String(grand)}
-                  onChange={(e) => setPaid(e.target.value)}
-                  className="h-10 text-right text-base font-extrabold"
-                />
-              </Field>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  onClick={() => setPaid(String(grand))}
-                  className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-200"
-                >
-                  {t('pos.exact')}
-                </button>
-                {[50, 100, 500].map((x) => (
-                  <button
-                    key={x}
-                    onClick={() => setPaid(String(grand + x))}
-                    className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-200"
-                  >
-                    +₹{x}
-                  </button>
-                ))}
-              </div>
-              {(change > 0 || due > 0) && (
-                <div className="flex gap-2">
-                  {change > 0 && (
-                    <div className="flex-1 rounded-xl bg-emerald-50 px-3 py-2 text-center">
-                      <p className="text-[10px] font-bold text-emerald-600 uppercase">{t('pos.change')}</p>
-                      <p className="text-base font-black text-emerald-700">{inr(change)}</p>
-                    </div>
-                  )}
-                  {due > 0 && (
-                    <div className="flex-1 rounded-xl bg-rose-50 px-3 py-2 text-center">
-                      <p className="text-[10px] font-bold text-rose-600 uppercase">{t('pos.due')}</p>
-                      <p className="text-base font-black text-rose-700">{inr(due)}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          <Input
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder={t('pos.notesPlaceholder')}
-            className="mt-3 h-9 text-xs"
-          />
-
-          <Button size="lg" block className="mt-3" loading={busy} onClick={completeSale} disabled={!cart.length}>
-            <ShoppingCart className="h-4 w-4" />
-            {busy ? t('pos.completing') : `${t('pos.completeSale')} · ${inr(grand)}`}
-          </Button>
-        </Card>
-        </div>
+        {/* cart — desktop side panel (phones use the portalled bottom sheet) */}
+        <div className="hidden min-w-0 lg:block">{cartCard}</div>
       </div>
 
-      {/* mobile sticky bar */}
-      {cart.length > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
-          <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
-            <div>
-              <p className="text-[11px] font-semibold text-slate-500">{t('pos.itemsInCart', { n: cartCount })}</p>
-              <p className="text-lg font-black text-slate-900">{inr(grand)}</p>
-            </div>
-            <Button onClick={() => setCartOpen(true)}>
-              {t('pos.cart')} <ShoppingCart className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      )}
+      {/* phones: portalled cart bottom sheet + permanent taskbar */}
+      {typeof document !== 'undefined' && cartOpen && cart.length > 0
+        ? createPortal(
+            <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/45 p-3 pt-4 pb-24 backdrop-blur-sm lg:hidden">
+              {cartCard}
+            </div>,
+            document.body
+          )
+        : null}
+      {typeof document !== 'undefined' && cart.length > 0
+        ? createPortal(
+            <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 backdrop-blur lg:hidden">
+              <div className="mx-auto flex max-w-lg items-center gap-3">
+                <button
+                  onClick={() => setCartOpen((v) => !v)}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1 py-1 text-left"
+                  aria-label={cartOpen ? t('pos.hideCart') : t('pos.viewCart')}
+                >
+                  <span className="flex shrink-0 -space-x-2">
+                    {cart.slice(0, 4).map((l) =>
+                      l.product.image_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          key={l.product.id}
+                          src={l.product.image_url}
+                          alt=""
+                          className="h-9 w-9 rounded-lg border-2 border-white object-cover shadow-sm"
+                        />
+                      ) : (
+                        <span
+                          key={l.product.id}
+                          className="grid h-9 w-9 place-items-center rounded-lg border-2 border-white bg-slate-800 text-[10px] font-black text-white shadow-sm"
+                        >
+                          {tp(l.product).slice(0, 2).toUpperCase()}
+                        </span>
+                      )
+                    )}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[11px] font-semibold text-slate-500">
+                      {t('pos.itemsInCart', { n: cartCount })}
+                    </span>
+                    <span className="block text-base leading-tight font-black text-slate-900">{inr(grand)}</span>
+                  </span>
+                </button>
+                <Button onClick={() => setCartOpen((v) => !v)} className="shrink-0" aria-expanded={cartOpen}>
+                  {cartOpen ? t('pos.hideCart') : t('pos.viewCart')}
+                  <ChevronDown className={cn('h-4 w-4 transition-transform', cartOpen && 'rotate-180')} />
+                </Button>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
 
       {/* held bills modal */}
       <Modal open={heldOpen} onClose={() => setHeldOpen(false)} title={t('pos.heldBills')} size="sm">

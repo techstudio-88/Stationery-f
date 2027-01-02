@@ -642,6 +642,10 @@ export const en = {
   "pos.quickSaved": "Product add ho gaya",
   "pos.needNamePrice": "Naam aur sale price zaroori hai",
   "pos.noCamera": "Camera nahi mila — barcode manually type karein",
+
+  /* ---- cart taskbar ---- */
+  "pos.viewCart": "View cart",
+  "pos.hideCart": "Hide cart",
 } as const;
 
 export type TKey = keyof typeof en;
@@ -1263,6 +1267,10 @@ const hi: Record<TKey, string> = {
   "pos.productImage": "प्रोडक्ट इमेज",
   "pos.imageHint": "फ़ोटो अपलोड करें (वैकल्पिक) — POS में चुनते समय दिखेगी",
   "pos.uploadImage": "इमेज अपलोड करें",
+
+  /* ---- cart taskbar ---- */
+  "pos.viewCart": "कार्ट देखें",
+  "pos.hideCart": "कार्ट छुपाएँ",
   "pos.removeImage": "इमेज हटाएँ",
   "pos.quickSaved": "प्रोडक्ट जुड़ गया",
   "pos.needNamePrice": "नाम और सेल प्राइस ज़रूरी है",
@@ -1882,6 +1890,10 @@ const hinglish: Record<TKey, string> = {
   "pos.stopScan": "Stop",
   "pos.addProduct": "Product add",
   "pos.quickAdd": "Quick product add",
+
+  /* ---- cart taskbar ---- */
+  "pos.viewCart": "Cart dekhein",
+  "pos.hideCart": "Cart chhupayein",
   "pos.quickAddDesc": "Billing ke dauran naya product jodein — turant cart mein aa jayega",
   "pos.productImage": "Product image",
   "pos.imageHint": "Photo upload karein (optional) — POS mein select karte waqt dikhegi",
