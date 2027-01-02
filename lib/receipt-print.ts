@@ -1,0 +1,244 @@
+import type { Lang, Sale, SaleItem, Shop } from './types';
+import { fmtDate, fmtDateTime, inr, num } from './format';
+import { downloadFile } from './format';
+
+export interface ReceiptLabels {
+  title: string;
+  invoice: string;
+  date: string;
+  billTo: string;
+  cashier: string;
+  item: string;
+  qty: string;
+  rate: string;
+  amount: string;
+  subtotal: string;
+  discount: string;
+  tax: string;
+  grandTotal: string;
+  paid: string;
+  change: string;
+  due: string;
+  thankYou: string;
+  walkIn: string;
+  mode: string;
+  print: string;
+  printHint: string;
+}
+
+/** Build the label bag from the i18n `t` function (kept in one place so every call site matches). */
+export function receiptLabels(t: (k: string) => string): ReceiptLabels {
+  return {
+    title: t('receipt.title'),
+    invoice: t('common.invoice'),
+    date: t('common.date'),
+    billTo: t('receipt.billTo'),
+    cashier: t('receipt.cashier'),
+    item: t('receipt.item'),
+    qty: t('receipt.qty'),
+    rate: t('receipt.rate'),
+    amount: t('receipt.amount'),
+    subtotal: t('receipt.subtotal'),
+    discount: t('receipt.discount'),
+    tax: t('receipt.tax'),
+    grandTotal: t('receipt.grandTotal'),
+    paid: t('receipt.paid'),
+    change: t('receipt.change'),
+    due: t('receipt.due'),
+    thankYou: t('receipt.thankYou'),
+    walkIn: t('common.walkIn'),
+    mode: t('receipt.mode'),
+    print: t('receipt.printPdf'),
+    printHint: t('receipt.printHint'),
+  };
+}
+
+function esc(s: unknown): string {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+}
+
+function modeLabel(mode: string): string {
+  return mode === 'cash' ? 'Cash' : mode === 'upi' ? 'UPI' : mode === 'card' ? 'Card' : 'Credit';
+}
+
+/** A fully self-contained printable bill (inline CSS, no app styles needed). */
+export function receiptHtml(shop: Shop, sale: Sale, items: SaleItem[], L: ReceiptLabels, lang: Lang): string {
+  const rows = items
+    .map(
+      (it) => `<tr>
+        <td class="it"><b>${esc(lang === 'hi' ? it.name_hi || it.name : lang === 'hinglish' ? it.name_hinglish || it.name : it.name)}</b>${
+          Number(it.gst_percent) > 0 ? ` <span class="gst">GST ${num(it.gst_percent)}%</span>` : ''
+        }</td>
+        <td class="r">${num(it.qty)}</td>
+        <td class="r">${inr(it.unit_price)}</td>
+        <td class="r"><b>${inr(it.line_total)}</b></td>
+      </tr>`
+    )
+    .join('');
+
+  return `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${esc(sale.invoice_no)} · ${esc(shop.name)}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; background: #f1f5f9; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", Arial, sans-serif; color: #0f172a; }
+  .bar { max-width: 340px; margin: 0 auto 10px; display: flex; gap: 8px; }
+  .bar button { flex: 1; border: 0; border-radius: 10px; padding: 10px 12px; font: 700 13px/1 inherit; cursor: pointer; background: #4f46e5; color: #fff; }
+  .bar button.alt { background: #fff; color: #334155; border: 1px solid #cbd5e1; }
+  .hint { max-width: 340px; margin: 0 auto 10px; font-size: 11px; color: #64748b; text-align: center; }
+  .bill { max-width: 340px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 14px; box-shadow: 0 1px 3px rgba(15,23,42,.12); }
+  .hd { text-align: center; border-bottom: 1px dashed #94a3b8; padding-bottom: 8px; }
+  .hd h1 { margin: 0; font-size: 17px; letter-spacing: -.02em; }
+  .hd p { margin: 2px 0 0; font-size: 10.5px; color: #64748b; }
+  .tag { display: inline-block; margin-top: 7px; background: #0f172a; color: #fff; border-radius: 5px; padding: 2px 8px; font-size: 9px; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
+  .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; border-bottom: 1px dashed #94a3b8; padding: 8px 0; font-size: 10.5px; }
+  .meta .l { color: #94a3b8; }
+  .meta .full { grid-column: 1 / -1; }
+  .meta .r { text-align: right; }
+  table { width: 100%; border-collapse: collapse; border-bottom: 1px dashed #94a3b8; font-size: 10.5px; }
+  th { text-align: left; font-size: 9px; letter-spacing: .06em; text-transform: uppercase; color: #94a3b8; padding: 6px 0; }
+  th.r, td.r { text-align: right; }
+  td { padding: 5px 0; vertical-align: top; }
+  td.it { padding-right: 6px; }
+  .gst { font-size: 8.5px; color: #94a3b8; }
+  .tot { padding: 8px 0; font-size: 10.5px; }
+  .tot .row { display: flex; justify-content: space-between; color: #475569; padding: 1px 0; }
+  .tot .row b { color: #0f172a; }
+  .tot .grand { display: flex; justify-content: space-between; border-top: 1px solid #e2e8f0; margin-top: 4px; padding-top: 5px; font-size: 14px; font-weight: 900; color: #0f172a; }
+  .due { color: #e11d48; font-weight: 800; }
+  .chg { color: #059669; }
+  .ft { border-top: 1px dashed #94a3b8; padding-top: 8px; text-align: center; font-size: 10.5px; color: #475569; }
+  .ft small { display: block; margin-top: 2px; font-size: 8.5px; color: #94a3b8; }
+  @media print {
+    body { background: #fff; padding: 0; }
+    .bar, .hint { display: none !important; }
+    .bill { box-shadow: none; border-radius: 0; max-width: 100%; padding: 0; }
+    @page { margin: 6mm; }
+  }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <button onclick="window.print()">${esc(L.print)}</button>
+    <button class="alt" onclick="window.close()">Close</button>
+  </div>
+  <p class="hint">${esc(L.printHint)}</p>
+  <div class="bill">
+    <div class="hd">
+      <h1>${esc(shop.name)}</h1>
+      ${shop.address ? `<p>${esc(shop.address)}</p>` : ''}
+      <p>${shop.phone ? `Ph: ${esc(shop.phone)}` : ''}${shop.phone && shop.gstin ? ' · ' : ''}${shop.gstin ? `GSTIN: ${esc(shop.gstin)}` : ''}</p>
+      <span class="tag">${esc(L.title)}</span>
+    </div>
+    <div class="meta">
+      <div><span class="l">${esc(L.invoice)}: </span><b>${esc(sale.invoice_no)}</b></div>
+      <div class="r"><span class="l">${esc(L.date)}: </span>${esc(fmtDateTime(sale.created_at, lang))}</div>
+      <div class="full"><span class="l">${esc(L.billTo)}: </span>${esc(sale.customer_name || L.walkIn)}</div>
+      ${sale.cashier?.full_name ? `<div class="full"><span class="l">${esc(L.cashier)}: </span>${esc(sale.cashier.full_name)}</div>` : ''}
+    </div>
+    <table>
+      <thead><tr><th>${esc(L.item)}</th><th class="r">${esc(L.qty)}</th><th class="r">${esc(L.rate)}</th><th class="r">${esc(L.amount)}</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div class="tot">
+      <div class="row"><span>${esc(L.subtotal)}</span><b>${inr(sale.subtotal)}</b></div>
+      ${Number(sale.discount) > 0 ? `<div class="row chg"><span>${esc(L.discount)}</span><b>− ${inr(sale.discount)}</b></div>` : ''}
+      <div class="row"><span>${esc(L.tax)}</span><span>${inr(sale.tax_total)}</span></div>
+      <div class="grand"><span>${esc(L.grandTotal)}</span><span>${inr(sale.grand_total)}</span></div>
+      <div class="row"><span>${esc(L.paid)} (${esc(modeLabel(sale.payment_mode))})</span><b>${inr(sale.paid_amount)}</b></div>
+      ${Number(sale.change_amount) > 0 ? `<div class="row chg"><span>${esc(L.change)}</span><b>${inr(sale.change_amount)}</b></div>` : ''}
+      ${Number(sale.due_amount) > 0 ? `<div class="row due"><span>${esc(L.due)}</span><b>${inr(sale.due_amount)}</b></div>` : ''}
+    </div>
+    <div class="ft">
+      ${esc(shop.invoice_footer || L.thankYou)}
+      <small>${esc(shop.name)} · ${esc(fmtDate(sale.created_at, lang))}</small>
+    </div>
+  </div>
+  <script>
+    // auto-open the print dialog shortly after load (mobile browsers may block it — the button above still works)
+    setTimeout(function () { try { window.print(); } catch (e) {} }, 600);
+  </script>
+</body>
+</html>`;
+}
+
+/** Plain-text bill for WhatsApp / share sheets. */
+export function receiptText(shop: Shop, sale: Sale, items: SaleItem[], L: ReceiptLabels, lang: Lang): string {
+  const lines = [
+    `*${shop.name}*`,
+    `${L.invoice}: ${sale.invoice_no}`,
+    `${L.date}: ${fmtDateTime(sale.created_at, lang)}`,
+    `${L.billTo}: ${sale.customer_name || L.walkIn}`,
+    '------------------------------',
+    ...items.map(
+      (it) =>
+        `${lang === 'hi' ? it.name_hi || it.name : lang === 'hinglish' ? it.name_hinglish || it.name : it.name}  ${num(it.qty)} x ${inr(it.unit_price)} = ${inr(it.line_total)}`
+    ),
+    '------------------------------',
+    `${L.subtotal}: ${inr(sale.subtotal)}`,
+    Number(sale.discount) > 0 ? `${L.discount}: -${inr(sale.discount)}` : '',
+    `${L.grandTotal}: *${inr(sale.grand_total)}*`,
+    `${L.paid} (${modeLabel(sale.payment_mode)}): ${inr(sale.paid_amount)}`,
+    Number(sale.due_amount) > 0 ? `${L.due}: ${inr(sale.due_amount)}` : '',
+    shop.invoice_footer || L.thankYou,
+  ].filter(Boolean);
+  return lines.join('\n');
+}
+
+/** Open a print window; falls back to a hidden iframe when popups are blocked. */
+export function printReceiptHtml(html: string): boolean {
+  try {
+    const w = window.open('', '_blank', 'width=420,height=680');
+    if (w) {
+      w.document.open();
+      w.document.write(html);
+      w.document.close();
+      w.focus();
+      return true;
+    }
+  } catch {
+    /* fall through to iframe */
+  }
+  try {
+    const iframe = document.createElement('iframe');
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentWindow?.document;
+    if (doc) {
+      doc.open();
+      doc.write(html);
+      doc.close();
+      iframe.contentWindow?.focus();
+      setTimeout(() => {
+        try {
+          iframe.contentWindow?.print();
+        } catch {
+          /* ignore */
+        }
+      }, 600);
+    }
+    setTimeout(() => iframe.remove(), 90000);
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+export function downloadReceiptHtml(invoiceNo: string, html: string) {
+  downloadFile(`${invoiceNo || 'bill'}.html`, html, 'text/html');
+}
+
+export function shareReceipt(text: string, title: string): 'shared' | 'whatsapp' {
+  const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { share?: (d: { title?: string; text?: string }) => Promise<void> }) : undefined;
+  if (nav?.share) {
+    void nav.share({ title, text }).catch(() => {
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+    });
+    return 'shared';
+  }
+  window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+  return 'whatsapp';
+}

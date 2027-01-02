@@ -158,6 +158,7 @@ export async function saveProduct(shopId: string, p: Partial<Product> & { name: 
     name_hinglish: p.name_hinglish || null,
     sku: p.sku || null,
     barcode: p.barcode || null,
+    image_url: p.image_url || null,
     category_id: p.category_id || null,
     supplier_id: p.supplier_id || null,
     unit: p.unit || 'pcs',

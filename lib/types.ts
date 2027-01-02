@@ -58,6 +58,7 @@ export interface Product {
   name_hinglish: string | null;
   sku: string | null;
   barcode: string | null;
+  image_url: string | null;
   category_id: string | null;
   supplier_id: string | null;
   unit: string;

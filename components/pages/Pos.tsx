@@ -3,9 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
+  Camera,
   CreditCard,
   HandCoins,
   Minus,
+  PackagePlus,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -17,9 +19,11 @@ import {
 } from 'lucide-react';
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, cn } from '../ui';
 import { ReceiptModal } from '../Receipt';
+import Scanner from '../Scanner';
+import { ImageUpload } from '../ImageUpload';
 import { useApp } from '../../lib/app-context';
 import { useI18n } from '../../lib/i18n';
-import { createSale, getSaleItems, listCategories, listCustomers, listProducts } from '../../lib/db';
+import { createSale, getSaleItems, listCategories, listCustomers, listProducts, saveProduct } from '../../lib/db';
 import { inr, num } from '../../lib/format';
 import type { Category, Customer, Product, Sale, SaleItem } from '../../lib/types';
 
@@ -63,6 +67,31 @@ export default function Pos() {
 
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<{ sale: Sale; items: SaleItem[] } | null>(null);
+
+  // camera scanner + quick add product
+  const [cartOpen, setCartOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quick, setQuick] = useState({
+    name: '',
+    sale_price: '',
+    purchase_price: '',
+    stock: '1',
+    unit: 'pcs',
+    category_id: '',
+    barcode: '',
+    image_url: '',
+  });
+  const emptyQuick = {
+    name: '',
+    sale_price: '',
+    purchase_price: '',
+    stock: '1',
+    unit: 'pcs',
+    category_id: '',
+    barcode: '',
+    image_url: '',
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -131,6 +160,76 @@ export default function Pos() {
       next[idx] = { ...next[idx], qty: Math.min(next[idx].qty + 1, max) };
       return next;
     });
+  };
+
+  /* --------------------- camera barcode scanning ------------------- */
+  const handleDetected = useCallback(
+    (code: string) => {
+      const clean = code.trim();
+      const found = products.find(
+        (p) =>
+          (p.barcode || '').trim().toLowerCase() === clean.toLowerCase() ||
+          (p.sku || '').trim().toLowerCase() === clean.toLowerCase()
+      );
+      setScanOpen(false);
+      if (!found) {
+        setQuick({ ...emptyQuick, barcode: clean });
+        setQuickOpen(true);
+        toast(t('pos.scanNotFound', { code: clean }), 'info');
+        return;
+      }
+      if (Number(found.stock) <= 0) {
+        toast(t('pos.outOfStock'), 'error');
+        return;
+      }
+      setCart((prev) => {
+        const idx = prev.findIndex((l) => l.product.id === found.id);
+        if (idx === -1) return [...prev, { product: found, qty: 1 }];
+        const next = [...prev];
+        next[idx] = { ...next[idx], qty: Math.min(next[idx].qty + 1, Number(found.stock)) };
+        return next;
+      });
+      toast(t('pos.scanAdded', { name: found.name }));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [products, toast, t]
+  );
+
+  const submitQuickAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quick.name.trim() || !(Number(quick.sale_price) > 0)) return toast(t('pos.needNamePrice'), 'error');
+    setBusy(true);
+    try {
+      await saveProduct(shop.id, {
+        name: quick.name.trim(),
+        sku: null,
+        barcode: quick.barcode.trim() || null,
+        image_url: quick.image_url || null,
+        category_id: quick.category_id || null,
+        unit: quick.unit,
+        purchase_price: Number(quick.purchase_price) || 0,
+        sale_price: Number(quick.sale_price) || 0,
+        gst_percent: 0,
+        stock: Number(quick.stock) || 0,
+        min_stock: 5,
+        is_active: true,
+      });
+      const fresh = await listProducts(shop.id);
+      setProducts(fresh);
+      const created = fresh.find(
+        (p) => (quick.barcode.trim() && (p.barcode || '') === quick.barcode.trim()) || p.name === quick.name.trim()
+      );
+      if (created && Number(created.stock) > 0) {
+        setCart((prev) => (prev.some((l) => l.product.id === created.id) ? prev : [...prev, { product: created, qty: 1 }]));
+      }
+      toast(t('pos.quickSaved'));
+      setQuickOpen(false);
+      setQuick(emptyQuick);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const setQty = (id: string, qty: number) => {
@@ -220,6 +319,7 @@ export default function Pos() {
         cashier: { full_name: profile.full_name },
       };
       setReceipt({ sale, items });
+      setCartOpen(false);
       toast(t('pos.saleDone', { inv: res.invoice_no }));
       clearCart();
       await load();
@@ -252,6 +352,14 @@ export default function Pos() {
         sub={t('pos.subtitle')}
         actions={
           <>
+            <Button variant="secondary" size="sm" onClick={() => setScanOpen(true)}>
+              <Camera className="h-4 w-4" />
+              {t('pos.scan')}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setQuickOpen(true)}>
+              <PackagePlus className="h-4 w-4" />
+              {t('pos.addProduct')}
+            </Button>
             <Button variant="secondary" size="sm" onClick={() => setHeldOpen(true)}>
               <PauseCircle className="h-4 w-4" />
               {t('pos.heldBills')}
@@ -270,22 +378,33 @@ export default function Pos() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_390px]">
         {/* product browser */}
         <div className="min-w-0 space-y-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('pos.searchProducts')}
-              className="h-11 pl-10"
-            />
-            {search && (
-              <button
-                onClick={() => setSearch('')}
-                className="absolute top-1/2 right-3 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('pos.searchProducts')}
+                className="h-11 pl-10"
+              />
+              {search && (
+                <button
+                  onClick={() => setSearch('')}
+                  className="absolute top-1/2 right-3 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <Button
+              variant="dark"
+              className="h-11 shrink-0 px-3"
+              onClick={() => setScanOpen(true)}
+              title={t('pos.scan')}
+            >
+              <Camera className="h-4 w-4" />
+              <span className="hidden sm:inline">{t('pos.scan')}</span>
+            </Button>
           </div>
 
           {/* category chips */}
@@ -321,6 +440,12 @@ export default function Pos() {
                 icon={<ShoppingCart className="h-8 w-8" />}
                 title={t('pos.noProducts')}
                 hint={t('pos.addProductHint')}
+                action={
+                  <Button size="sm" onClick={() => setQuickOpen(true)}>
+                    <PackagePlus className="h-3.5 w-3.5" />
+                    {t('pos.addProduct')}
+                  </Button>
+                }
               />
             </Card>
           ) : (
@@ -346,6 +471,16 @@ export default function Pos() {
                         {line.qty}
                       </span>
                     )}
+                    <div className="mb-2 aspect-square w-full overflow-hidden rounded-xl bg-slate-100">
+                      {p.image_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={p.image_url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="grid h-full w-full place-items-center text-lg font-black text-slate-300">
+                          {tp(p).slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                    </div>
                     <div>
                       <p className="line-clamp-2 min-h-[2.4em] text-[13px] leading-snug font-bold text-slate-800">{tp(p)}</p>
                       <p className="mt-0.5 truncate text-[10px] text-slate-400">{p.sku || p.unit}</p>
@@ -367,8 +502,26 @@ export default function Pos() {
           )}
         </div>
 
-        {/* cart */}
+        {/* cart — desktop: side panel · phone: slide-up sheet */}
+        <div
+          className={cn(
+            'min-w-0',
+            cartOpen
+              ? 'fixed inset-0 z-50 overflow-y-auto bg-slate-900/45 p-3 pt-4 pb-28 backdrop-blur-sm lg:static lg:z-auto lg:overflow-visible lg:bg-transparent lg:p-0 lg:backdrop-blur-none'
+              : 'hidden lg:block'
+          )}
+        >
         <Card className="h-fit p-4 lg:sticky lg:top-20" id="pos-cart">
+          <div className="mb-2 flex items-center justify-between lg:hidden">
+            <p className="text-[11px] font-bold text-slate-400">{t('pos.cart')}</p>
+            <button
+              onClick={() => setCartOpen(false)}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              aria-label={t('receipt.close')}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h3 className="text-base font-extrabold text-slate-900">{t('pos.cart')}</h3>
@@ -402,12 +555,22 @@ export default function Pos() {
               {cart.map((l) => (
                 <div key={l.product.id} className="rounded-xl bg-slate-50 p-2.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-slate-800">{tp(l.product)}</p>
-                      <p className="text-[10px] text-slate-400">
-                        {inr(l.product.sale_price)} × {num(l.qty)}
-                        {Number(l.product.gst_percent) > 0 && ` · GST ${num(l.product.gst_percent)}%`}
-                      </p>
+                    <div className="flex min-w-0 items-start gap-2">
+                      {l.product.image_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={l.product.image_url}
+                          alt=""
+                          className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-slate-200"
+                        />
+                      ) : null}
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-slate-800">{tp(l.product)}</p>
+                        <p className="text-[10px] text-slate-400">
+                          {inr(l.product.sale_price)} × {num(l.qty)}
+                          {Number(l.product.gst_percent) > 0 && ` · GST ${num(l.product.gst_percent)}%`}
+                        </p>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-extrabold text-slate-800">
@@ -576,6 +739,7 @@ export default function Pos() {
             {busy ? t('pos.completing') : `${t('pos.completeSale')} · ${inr(grand)}`}
           </Button>
         </Card>
+        </div>
       </div>
 
       {/* mobile sticky bar */}
@@ -586,9 +750,7 @@ export default function Pos() {
               <p className="text-[11px] font-semibold text-slate-500">{t('pos.itemsInCart', { n: cartCount })}</p>
               <p className="text-lg font-black text-slate-900">{inr(grand)}</p>
             </div>
-            <Button
-              onClick={() => document.getElementById('pos-cart')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            >
+            <Button onClick={() => setCartOpen(true)}>
               {t('pos.cart')} <ShoppingCart className="h-4 w-4" />
             </Button>
           </div>
@@ -625,6 +787,69 @@ export default function Pos() {
             ))}
           </div>
         )}
+      </Modal>
+
+      {/* camera scanner */}
+      <Scanner open={scanOpen} onClose={() => setScanOpen(false)} onDetected={handleDetected} />
+
+      {/* quick add product */}
+      <Modal
+        open={quickOpen}
+        onClose={() => setQuickOpen(false)}
+        title={t('pos.quickAdd')}
+        sub={t('pos.quickAddDesc')}
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setQuickOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button form="quick-product-form" type="submit" loading={busy}>
+              <PackagePlus className="h-4 w-4" />
+              {t('pos.addProduct')}
+            </Button>
+          </>
+        }
+      >
+        <form id="quick-product-form" onSubmit={submitQuickAdd} className="grid gap-3.5 sm:grid-cols-2">
+          <Field label={t('inv.productName')} required className="sm:col-span-2">
+            <Input value={quick.name} onChange={(e) => setQuick({ ...quick, name: e.target.value })} placeholder="Reynolds 045 Gel Pen (Blue)" />
+          </Field>
+          <Field label={t('inv.salePrice')} required>
+            <Input type="number" min={0} step="0.01" value={quick.sale_price} onChange={(e) => setQuick({ ...quick, sale_price: e.target.value })} placeholder="20" />
+          </Field>
+          <Field label={t('inv.purchasePrice')}>
+            <Input type="number" min={0} step="0.01" value={quick.purchase_price} onChange={(e) => setQuick({ ...quick, purchase_price: e.target.value })} placeholder="12" />
+          </Field>
+          <Field label={t('inv.stock')}>
+            <Input type="number" min={0} step="0.01" value={quick.stock} onChange={(e) => setQuick({ ...quick, stock: e.target.value })} />
+          </Field>
+          <Field label={t('inv.unit')}>
+            <Select value={quick.unit} onChange={(e) => setQuick({ ...quick, unit: e.target.value })}>
+              {(['pcs', 'pack', 'box', 'dozen', 'set', 'roll', 'ream', 'kg', 'bottle'] as const).map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('inv.category')}>
+            <Select value={quick.category_id} onChange={(e) => setQuick({ ...quick, category_id: e.target.value })}>
+              <option value="">—</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {tp(c)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('inv.barcode')}>
+            <Input value={quick.barcode} onChange={(e) => setQuick({ ...quick, barcode: e.target.value })} placeholder="8901234567890" />
+          </Field>
+          <Field label={t('pos.productImage')} hint={t('pos.imageHint')} className="sm:col-span-2">
+            <ImageUpload value={quick.image_url} onChange={(v) => setQuick({ ...quick, image_url: v })} />
+          </Field>
+        </form>
       </Modal>
 
       <ReceiptModal
