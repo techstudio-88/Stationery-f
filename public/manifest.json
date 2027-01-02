@@ -1,0 +1,20 @@
+{
+  "name": "KalamKosh — Stationery Business OS",
+  "short_name": "KalamKosh",
+  "description": "Billing, stock, udhaar, staff and reports for stationery shops",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0a2a",
+  "theme_color": "#0b0a2a",
+  "lang": "en-IN",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

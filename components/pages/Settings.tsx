@@ -16,7 +16,7 @@ import {
   ShieldCheck,
   User,
 } from 'lucide-react';
-import { Badge, Button, Card, Field, Input, PageHeader, SectionTitle, Spinner, cn } from '../ui';
+import { Badge, Button, Card, Field, Input, PageHeader, SectionTitle, Select, Spinner, cn } from '../ui';
 import { useApp } from '../../lib/app-context';
 import { useI18n, LANG_SHORT } from '../../lib/i18n';
 import { backupAll, listActivity, regenerateInviteCode, resetDemoData, signOut, updateShop } from '../../lib/db';
@@ -37,7 +37,9 @@ export default function SettingsPage() {
     gstin: shop.gstin || '',
     invoice_prefix: shop.invoice_prefix || 'INV',
     invoice_footer: shop.invoice_footer || '',
+    upi_id: shop.upi_id || '',
     low_stock_threshold: String(shop.low_stock_threshold ?? 5),
+    receipt_paper: shop.receipt_paper || '80mm',
   });
   const [saving, setSaving] = useState(false);
 
@@ -54,7 +56,9 @@ export default function SettingsPage() {
       gstin: shop.gstin || '',
       invoice_prefix: shop.invoice_prefix || 'INV',
       invoice_footer: shop.invoice_footer || '',
+      upi_id: shop.upi_id || '',
       low_stock_threshold: String(shop.low_stock_threshold ?? 5),
+      receipt_paper: shop.receipt_paper || '80mm',
     });
   }, [shop]);
 
@@ -86,7 +90,9 @@ export default function SettingsPage() {
         gstin: form.gstin.trim() || null,
         invoice_prefix: form.invoice_prefix.trim() || 'INV',
         invoice_footer: form.invoice_footer.trim() || '',
+        upi_id: form.upi_id.trim() || null,
         low_stock_threshold: Number(form.low_stock_threshold) || 5,
+        receipt_paper: form.receipt_paper,
       };
       await updateShop(shop.id, patch);
       patchShop(patch);
@@ -185,8 +191,22 @@ export default function SettingsPage() {
             <Field label={t('set.invoicePrefix')}>
               <Input value={form.invoice_prefix} disabled={!canEditShop} onChange={(e) => setForm({ ...form, invoice_prefix: e.target.value.toUpperCase() })} />
             </Field>
+            <Field label={t('set.receiptPaper')}>
+              <Select
+                value={form.receipt_paper}
+                disabled={!canEditShop}
+                onChange={(e) => setForm({ ...form, receipt_paper: e.target.value as '58mm' | '80mm' | 'a4' })}
+              >
+                <option value="58mm">58 mm</option>
+                <option value="80mm">80 mm</option>
+                <option value="a4">A4</option>
+              </Select>
+            </Field>
             <Field label={t('set.invoiceFooter')}>
               <Input value={form.invoice_footer} disabled={!canEditShop} onChange={(e) => setForm({ ...form, invoice_footer: e.target.value })} />
+            </Field>
+            <Field label={t('set.upiId')} hint="8859985492@fam" className="sm:col-span-2">
+              <Input value={form.upi_id} disabled={!canEditShop} onChange={(e) => setForm({ ...form, upi_id: e.target.value })} placeholder="yourname@upi" />
             </Field>
             {canEditShop && (
               <div className="sm:col-span-2">

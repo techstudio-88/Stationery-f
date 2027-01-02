@@ -1,19 +1,25 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Banknote,
+  Boxes,
   Camera,
   ChevronDown,
   CreditCard,
+  FileText,
   HandCoins,
+  LayoutGrid,
+  List as ListIcon,
   Minus,
   PackagePlus,
   PauseCircle,
   PlayCircle,
   Plus,
+  QrCode,
   Search,
+  Scissors,
   ShoppingCart,
   Smartphone,
   Trash2,
@@ -25,9 +31,40 @@ import Scanner from '../Scanner';
 import { ImageUpload } from '../ImageUpload';
 import { useApp } from '../../lib/app-context';
 import { useI18n, type TKey } from '../../lib/i18n';
-import { createSale, getSaleItems, listCategories, listCustomers, listProducts, saveProduct } from '../../lib/db';
+import {
+  createSale,
+  deleteHeldBill,
+  getSaleItems,
+  listCategories,
+  listCustomers,
+  listHeldBills,
+  listKits,
+  listProducts,
+  saveHeldBill,
+  saveProduct,
+} from '../../lib/db';
 import { inr, num } from '../../lib/format';
-import type { Category, Customer, Payment, PriceTier, Product, Sale, SaleItem } from '../../lib/types';
+import { upiUri } from '../UpiPay';
+import { printReceiptHtml, quotationHtml, receiptLabels } from '../../lib/receipt-print';
+import type { Category, Customer, HeldBillRow, Kit, Payment, PriceTier, Product, Sale, SaleItem } from '../../lib/types';
+
+/* offline sale queue: bills are kept on the phone and replayed when the net returns */
+const QUEUE_KEY = 'kk_sale_queue';
+type QueuedSale = { payload: unknown; at: string };
+function readQueue(): QueuedSale[] {
+  try {
+    return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]') as QueuedSale[];
+  } catch {
+    return [];
+  }
+}
+function pushQueue(payload: unknown) {
+  try {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify([...readQueue(), { payload, at: new Date().toISOString() }]));
+  } catch {
+    /* storage full / blocked */
+  }
+}
 
 interface CartLine {
   product: Product;
@@ -38,28 +75,17 @@ interface CartLine {
   tier: PriceTier;
 }
 
-interface HeldBill {
-  id: string;
-  label: string;
-  cart: CartLine[];
-  customerId: string;
-  discount: string;
-  mode: PayMode;
-  notes: string;
-  discType: 'flat' | 'pct';
-  tier: PriceTier;
-}
-
 type PayMode = 'cash' | 'upi' | 'card' | 'credit';
 
 export default function Pos() {
-  const { t, tp } = useI18n();
+  const { t, tp, lang } = useI18n();
   const { shop, profile, toast } = useApp();
 
   const [loading, setLoading] = useState(true);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const selCustomer = customers.find((c) => c.id === customerId) || null;
 
   const [search, setSearch] = useState('');
   const [catId, setCatId] = useState('all');
@@ -76,8 +102,12 @@ export default function Pos() {
   const [splits, setSplits] = useState<{ mode: 'cash' | 'upi' | 'card'; amount: string }[]>([
     { mode: 'cash', amount: '' },
   ]);
-  const [held, setHeld] = useState<HeldBill[]>([]);
+  const [held, setHeld] = useState<HeldBillRow[]>([]);
   const [heldOpen, setHeldOpen] = useState(false);
+  const [kits, setKits] = useState<Kit[]>([]);
+  const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [upiQr, setUpiQr] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<{ sale: Sale; items: SaleItem[] } | null>(null);
@@ -92,6 +122,9 @@ export default function Pos() {
     sale_price_r: '',
     sale_price_w: '',
     purchase_price: '',
+    gst_percent: '18',
+    hsn: '',
+    is_service: false,
     stock: '1',
     unit: 'pcs',
     category_id: '',
@@ -104,6 +137,9 @@ export default function Pos() {
     sale_price_r: '',
     sale_price_w: '',
     purchase_price: '',
+    gst_percent: '18',
+    hsn: '',
+    is_service: false,
     stock: '1',
     unit: 'pcs',
     category_id: '',
@@ -114,14 +150,18 @@ export default function Pos() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [p, c, cu] = await Promise.all([
+      const [p, c, cu, k, hb] = await Promise.all([
         listProducts(shop.id),
         listCategories(shop.id),
         listCustomers(shop.id),
+        listKits(shop.id),
+        listHeldBills(shop.id),
       ]);
       setProducts(p);
       setCategories(c);
       setCustomers(cu);
+      setKits(k);
+      setHeld(hb);
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -142,6 +182,8 @@ export default function Pos() {
       document.body.style.overflow = prev;
     };
   }, [cartOpen]);
+
+  const services = useMemo(() => products.filter((p) => p.is_service), [products]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -189,18 +231,82 @@ export default function Pos() {
   const due = mode === 'credit' ? grand : Math.max(grand - paidNum, 0);
   const cartCount = cart.reduce((s, l) => s + l.qty, 0);
 
+  /* counter QR when UPI is the payment mode */
+  useEffect(() => {
+    let alive = true;
+    if (mode !== 'upi' || !shop.upi_id || grand <= 0) {
+      setUpiQr('');
+      return;
+    }
+    void import('qrcode')
+      .then((m) => m.default.toDataURL(upiUri(shop.upi_id as string, shop.name, grand), { margin: 1, width: 240 }))
+      .then((url) => {
+        if (alive) setUpiQr(url);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [mode, shop.upi_id, shop.name, grand]);
+
+
   /* ----------------------------- cart ops --------------------------- */
   const addToCart = (p: Product) => {
-    if (Number(p.stock) <= 0) return;
+    // stock 0 must never block a bill (shelf item not keyed yet) and services have no stock at all
+    if (!p.is_service && Number(p.stock) <= 0) toast(t('pos.stockWarn', { n: num(p.stock) }), 'info');
     setCart((prev) => {
       const idx = prev.findIndex((l) => l.product.id === p.id);
       if (idx === -1) return [...prev, { product: p, qty: 1, unit_price: priceOf(p, tier), tier }];
       const next = [...prev];
-      const max = Number(p.stock);
-      next[idx] = { ...next[idx], qty: Math.min(next[idx].qty + 1, max) };
+      next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
       return next;
     });
   };
+
+  /** a kit / book-set is expanded into its products, the kit price split across them */
+  const addKitToCart = useCallback(
+    (k: Kit) => {
+      const comps = (k.items || [])
+        .map((it) => ({ p: products.find((x) => x.id === it.product_id), qty: Number(it.qty) || 1 }))
+        .filter((c): c is { p: Product; qty: number } => !!c.p);
+      if (!comps.length) return;
+      const base = comps.reduce((sum, c) => sum + priceOf(c.p, tier) * c.qty, 0);
+      let allocated = 0;
+      setCart((prev) => {
+        const next = [...prev];
+        comps.forEach((c, i) => {
+          const listPrice = priceOf(c.p, tier) * c.qty;
+          const share = base > 0 ? Math.round(((Number(k.price) * listPrice) / base) * 100) / 100 : priceOf(c.p, tier);
+          const isLast = i === comps.length - 1;
+          const unit = isLast ? Math.max(Math.round((Number(k.price) - allocated) * 100) / 100, 0) : share;
+          allocated += unit;
+          const idx = next.findIndex((l) => l.product.id === c.p.id);
+          if (idx === -1) next.push({ product: c.p, qty: c.qty, unit_price: unit, tier });
+          else next[idx] = { ...next[idx], qty: next[idx].qty + c.qty };
+        });
+        return next;
+      });
+      toast(`${k.name} ✓`, 'info');
+    },
+    [products, tier, priceOf, t]
+  );
+
+  /** Enter in the search box adds the exact barcode/sku match, else the first hit
+   *  — this is what makes a USB barcode scanner work (it types the code + Enter). */
+  const addFromSearch = useCallback(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return;
+    const exact = products.find(
+      (p) => (p.barcode || '').toLowerCase() === q || (p.sku || '').toLowerCase() === q
+    );
+    const hit = exact || filtered[0];
+    if (hit) {
+      addToCart(hit);
+      setSearch('');
+      toast(`${tp(hit)} ✓`, 'info');
+    }
+    searchRef.current?.focus();
+  }, [search, products, filtered, addToCart, tp]);
 
   /* --------------------- camera barcode scanning ------------------- */
   const handleDetected = useCallback(
@@ -211,22 +317,18 @@ export default function Pos() {
           (p.barcode || '').trim().toLowerCase() === clean.toLowerCase() ||
           (p.sku || '').trim().toLowerCase() === clean.toLowerCase()
       );
-      setScanOpen(false);
       if (!found) {
+        setScanOpen(false);
         setQuick({ ...emptyQuick, barcode: clean });
         setQuickOpen(true);
         toast(t('pos.scanNotFound', { code: clean }), 'info');
-        return;
-      }
-      if (Number(found.stock) <= 0) {
-        toast(t('pos.outOfStock'), 'error');
         return;
       }
       setCart((prev) => {
         const idx = prev.findIndex((l) => l.product.id === found.id);
         if (idx === -1) return [...prev, { product: found, qty: 1, unit_price: priceOf(found, tier), tier }];
         const next = [...prev];
-        next[idx] = { ...next[idx], qty: Math.min(next[idx].qty + 1, Number(found.stock)) };
+        next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
         return next;
       });
       toast(t('pos.scanAdded', { name: found.name }));
@@ -251,7 +353,9 @@ export default function Pos() {
         sale_price: Number(quick.sale_price) || 0,
         sale_price_r: Number(quick.sale_price_r) || Number(quick.sale_price) || 0,
         sale_price_w: Number(quick.sale_price_w) || Number(quick.sale_price) || 0,
-        gst_percent: 0,
+        gst_percent: Number(quick.gst_percent) || 0,
+        hsn: quick.hsn.trim() || null,
+        is_service: quick.is_service,
         stock: Number(quick.stock) || 0,
         min_stock: 5,
         is_active: true,
@@ -281,7 +385,7 @@ export default function Pos() {
   const setQty = (id: string, qty: number) => {
     setCart((prev) =>
       prev
-        .map((l) => (l.product.id === id ? { ...l, qty: Math.min(Math.max(qty, 0), Number(l.product.stock)) } : l))
+        .map((l) => (l.product.id === id ? { ...l, qty: Math.max(qty, 0) } : l))
         .filter((l) => l.qty > 0)
     );
   };
@@ -303,26 +407,59 @@ export default function Pos() {
     setMode('cash');
   };
 
-  const holdBill = () => {
-    if (!cart.length) return;
-    const label = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-    setHeld((prev) => [
-      ...prev,
-      { id: `${Date.now()}`, label, cart, customerId, discount, mode, notes, discType, tier },
-    ]);
-    clearCart();
-    toast(t('pos.hold') + ' ✓', 'info');
+  const removeHeld = async (id: string) => {
+    try {
+      await deleteHeldBill(id);
+      setHeld((prev) => prev.filter((x) => x.id !== id));
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
   };
 
-  const resumeBill = (h: HeldBill) => {
-    setCart(h.cart);
-    setCustomerId(h.customerId);
-    setDiscount(h.discount);
-    setDiscType(h.discType || 'flat');
-    setTier(h.tier || 'normal');
-    setMode(h.mode);
-    setNotes(h.notes);
-    setHeld((prev) => prev.filter((x) => x.id !== h.id));
+  /** parked bills live in Supabase, so a refresh or page change cannot lose them */
+  const holdBill = async () => {
+    if (!cart.length) return;
+    const label = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+    try {
+      await saveHeldBill(shop.id, label, {
+        cart: cart.map((l) => ({ product_id: l.product.id, qty: l.qty, unit_price: l.unit_price, tier: l.tier })),
+        customer_id: customerId || null,
+        discount,
+        disc_type: discType,
+        mode,
+        tier,
+        notes,
+      });
+      setHeld(await listHeldBills(shop.id));
+      clearCart();
+      toast(t('pos.hold') + ' ✓', 'info');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  const resumeBill = (h: HeldBillRow) => {
+    const p = h.payload;
+    const lines = (p.cart || [])
+      .map((c) => {
+        const prod = products.find((x) => x.id === c.product_id);
+        if (!prod) return null;
+        return {
+          product: prod,
+          qty: c.qty,
+          unit_price: Number(c.unit_price ?? prod.sale_price),
+          tier: (c.tier as PriceTier) || 'normal',
+        } as CartLine;
+      })
+      .filter(Boolean) as CartLine[];
+    setCart(lines);
+    setCustomerId(p.customer_id || '');
+    setDiscount(p.discount || '0');
+    setDiscType(p.disc_type || 'flat');
+    setTier((p.tier as PriceTier) || 'normal');
+    setMode((p.mode as PayMode) || 'cash');
+    setNotes(p.notes || '');
+    void removeHeld(h.id);
     setHeldOpen(false);
   };
 
@@ -337,29 +474,41 @@ export default function Pos() {
       return;
     }
     setBusy(true);
+    const cust = customers.find((c) => c.id === customerId);
+    const payload = {
+      customer_id: customerId || null,
+      customer_name: cust ? cust.name : t('common.walkIn'),
+      discount: disc,
+      payment_mode: mode,
+      paid_amount: mode === 'credit' ? 0 : paidNum,
+      price_tier: tier,
+      payments:
+        mode === 'credit' || !split
+          ? null
+          : splits.map((x) => ({ mode: x.mode, amount: Math.max(Number(x.amount) || 0, 0) })).filter((x) => x.amount > 0),
+      notes: notes.trim() || null,
+      items: cart.map((l) => ({
+        product_id: l.product.id,
+        qty: l.qty,
+        unit_price: Number(l.unit_price),
+        price_tier: l.tier,
+      })),
+    };
     try {
-      const cust = customers.find((c) => c.id === customerId);
-      const res = await createSale({
-        customer_id: customerId || null,
-        customer_name: cust ? cust.name : t('common.walkIn'),
-        discount: disc,
-        payment_mode: mode,
-        paid_amount: mode === 'credit' ? 0 : paidNum,
-        price_tier: tier,
-        payments:
-          mode === 'credit' || !split
-            ? null
-            : splits
-                .map((x) => ({ mode: x.mode, amount: Math.max(Number(x.amount) || 0, 0) }))
-                .filter((x) => x.amount > 0),
-        notes: notes.trim() || null,
-        items: cart.map((l) => ({
-          product_id: l.product.id,
-          qty: l.qty,
-          unit_price: Number(l.unit_price),
-          price_tier: l.tier,
-        })),
-      });
+      let res;
+      try {
+        res = await createSale(payload);
+      } catch (err) {
+        // no internet: keep the bill on the phone and replay it later
+        if (!navigator.onLine) {
+          pushQueue(payload);
+          setCartOpen(false);
+          clearCart();
+          toast(t('off.hint'), 'info');
+          return;
+        }
+        throw err;
+      }
       const items = await getSaleItems(res.id);
       const sale: Sale = {
         id: res.id,
@@ -378,9 +527,7 @@ export default function Pos() {
         payments:
           mode === 'credit' || !split
             ? null
-            : splits
-                .map((x) => ({ mode: x.mode, amount: Math.max(Number(x.amount) || 0, 0) }))
-                .filter((x) => x.amount > 0),
+            : splits.map((x) => ({ mode: x.mode, amount: Math.max(Number(x.amount) || 0, 0) })).filter((x) => x.amount > 0),
         change_amount: res.change_amount,
         profit: res.profit,
         notes: notes.trim() || null,
@@ -402,6 +549,77 @@ export default function Pos() {
       setBusy(false);
     }
   };
+
+  /** quotation: prints a rate offer without touching stock or creating an invoice */
+  const printQuotation = () => {
+    if (!cart.length) {
+      toast(t('pos.emptyCart'), 'error');
+      return;
+    }
+    const labels = receiptLabels(t as unknown as (k: string) => string);
+    const html = quotationHtml(
+      shop,
+      cart.map((l) => ({
+        name: l.product.name,
+        name_hi: l.product.name_hi,
+        name_hinglish: l.product.name_hinglish,
+        qty: l.qty,
+        unit_price: Number(l.unit_price),
+      })),
+      labels,
+      lang,
+      { subtotal, discount: disc, grand }
+    );
+    if (!printReceiptHtml(html)) toast(t('receipt.printHint'), 'info');
+  };
+
+  /* keyboard shortcuts: F2 or / focuses search, Ctrl/Cmd+Enter completes the sale */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement;
+      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
+      if (e.key === 'F2' || (e.key === '/' && !typing)) {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        void completeSale();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  /* replay bills queued while the phone was offline */
+  useEffect(() => {
+    const flush = async () => {
+      const q = readQueue();
+      if (!q.length || !navigator.onLine) return;
+      let done = 0;
+      for (const item of q) {
+        try {
+          await createSale(item.payload as never);
+          done += 1;
+        } catch {
+          break;
+        }
+      }
+      if (done) {
+        try {
+          localStorage.setItem(QUEUE_KEY, JSON.stringify(readQueue().slice(done)));
+        } catch {
+          /* ignore */
+        }
+        toast(t('off.synced'), 'info');
+        void load();
+      }
+    };
+    void flush();
+    window.addEventListener('online', flush);
+    return () => window.removeEventListener('online', flush);
+  }, [load, t, toast]);
 
   const modes: { id: PayMode; icon: React.ReactNode; label: string }[] = [
     { id: 'cash', icon: <Banknote className="h-4 w-4" />, label: t('pos.cash') },
@@ -464,6 +682,11 @@ export default function Pos() {
         ))}
       </Select>
     </Field>
+    {selCustomer && Number(selCustomer.credit_limit) > 0 && Number(selCustomer.balance) + (mode === 'credit' ? grand - paidNum : 0) > Number(selCustomer.credit_limit) && (
+      <p className="mb-3 rounded-xl bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-600 ring-1 ring-rose-200">
+        {t('cus.overLimit')} — {t('cus.balance')}: {inr(Number(selCustomer.balance))} / {inr(Number(selCustomer.credit_limit))}
+      </p>
+    )}
 
     {/* lines */}
     {cart.length === 0 ? (
@@ -484,7 +707,7 @@ export default function Pos() {
                 ) : null}
                 <div className="min-w-0">
                   <p className="truncate text-xs font-bold text-slate-800">{tp(l.product)}</p>
-                  <p className="text-[10px] text-slate-400">
+                  <p className="text-[11px] text-slate-400">
                     {inr(l.unit_price)} × {num(l.qty)}
                     {Number(l.product.gst_percent) > 0 && ` · GST ${num(l.product.gst_percent)}%`}
                   </p>
@@ -523,7 +746,7 @@ export default function Pos() {
               </span>
             </div>
             <div className="mt-2 flex items-center gap-1.5">
-              <span className="text-[10px] font-semibold text-slate-400">{t('pos.lineRate')}</span>
+              <span className="text-[11px] font-semibold text-slate-400">{t('pos.lineRate')}</span>
               <input
                 type="number"
                 min={0}
@@ -646,20 +869,37 @@ export default function Pos() {
         <div className="flex flex-wrap gap-1.5">
           <button
             onClick={() => setPaid(String(grand))}
-            className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-200"
+            className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800"
           >
             {t('pos.exact')}
           </button>
-          {[50, 100, 500].map((x) => (
+          {[100, 200, 500].map((x) => (
             <button
               key={x}
-              onClick={() => setPaid(String(grand + x))}
+              onClick={() => setPaid(String(x))}
               className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-200"
             >
-              +₹{x}
+              ₹{x}
             </button>
           ))}
         </div>
+
+        {mode === 'upi' && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
+            {upiQr ? (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={upiQr} alt="UPI QR" className="mx-auto h-40 w-40 rounded-lg" />
+                <p className="mt-1.5 text-[11px] font-bold text-slate-600">
+                  {t('upi.scanPay', { amount: inr(grand) })}
+                </p>
+                <p className="text-[10px] text-slate-400">{shop.upi_id}</p>
+              </>
+            ) : (
+              <p className="text-[11px] font-semibold text-amber-700">{t('upi.missing')}</p>
+            )}
+          </div>
+        )}
           </>
         )}
 
@@ -775,6 +1015,10 @@ export default function Pos() {
               <PackagePlus className="h-4 w-4" />
               {t('pos.addProduct')}
             </Button>
+            <Button variant="secondary" size="sm" onClick={printQuotation} disabled={!cart.length}>
+              <FileText className="h-4 w-4" />
+              {t('pos.quotation')}
+            </Button>
             <Button variant="secondary" size="sm" onClick={() => setHeldOpen(true)}>
               <PauseCircle className="h-4 w-4" />
               {t('pos.heldBills')}
@@ -797,8 +1041,15 @@ export default function Pos() {
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <Input
+                ref={searchRef}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addFromSearch();
+                  }
+                }}
                 placeholder={t('pos.searchProducts')}
                 className="h-11 pl-10"
               />
@@ -820,7 +1071,66 @@ export default function Pos() {
               <Camera className="h-4 w-4" />
               <span className="hidden sm:inline">{t('pos.scan')}</span>
             </Button>
+            <div className="flex shrink-0 rounded-xl bg-white p-1 ring-1 ring-slate-200">
+              <button
+                onClick={() => setView('grid')}
+                className={cn('rounded-lg p-2 transition', view === 'grid' ? 'bg-slate-900 text-white' : 'text-slate-400 hover:bg-slate-50')}
+                aria-label={t('pos.gridView')}
+              >
+                <LayoutGrid className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => setView('list')}
+                className={cn('rounded-lg p-2 transition', view === 'list' ? 'bg-slate-900 text-white' : 'text-slate-400 hover:bg-slate-50')}
+                aria-label={t('pos.listView')}
+              >
+                <ListIcon className="h-4 w-4" />
+              </button>
+            </div>
           </div>
+
+          {/* kits / book sets */}
+          {kits.length > 0 && (
+            <div className="thin-scroll -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+              {kits.map((k) => (
+                <button
+                  key={k.id}
+                  onClick={() => addKitToCart(k)}
+                  className="flex shrink-0 items-center gap-2 rounded-xl bg-white px-3 py-2 text-left ring-1 ring-slate-200 transition hover:border-indigo-300 hover:shadow-sm active:scale-[0.98]"
+                >
+                  <span className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-50 text-indigo-600">
+                    <Boxes className="h-4 w-4" />
+                  </span>
+                  <span>
+                    <span className="block text-xs font-bold text-slate-800">{k.name}</span>
+                    <span className="block text-[10px] font-semibold text-slate-400">
+                      {k.items?.length || 0} items · {inr(k.price)}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {services.length > 0 && (
+            <div className="thin-scroll -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+              {services.map((sv) => (
+                <button
+                  key={sv.id}
+                  onClick={() => addToCart(sv)}
+                  className="flex shrink-0 items-center gap-2 rounded-xl bg-violet-50/70 px-3 py-2 text-left ring-1 ring-violet-200/70 transition hover:bg-violet-100 active:scale-[0.98]"
+                >
+                  <span className="grid h-8 w-8 place-items-center rounded-lg bg-white text-violet-600">
+                    <Scissors className="h-4 w-4" />
+                  </span>
+                  <span>
+                    <span className="block text-xs font-bold text-slate-800">{tp(sv)}</span>
+                    <span className="block text-[10px] font-semibold text-violet-500">{inr(sv.sale_price)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* price list: normal / retail / wholesale */}
           <div className="flex items-center gap-1.5 rounded-xl bg-white p-1 ring-1 ring-slate-200">
@@ -883,20 +1193,58 @@ export default function Pos() {
               />
             </Card>
           ) : (
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
+            <div className={cn(view === 'grid' ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4' : 'space-y-1.5')}>
               {filtered.map((p) => {
                 const line = cart.find((l) => l.product.id === p.id);
                 const out = Number(p.stock) <= 0;
                 const low = !out && Number(p.stock) <= Number(p.min_stock);
+                if (view === 'list') {
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => addToCart(p)}
+                      className={cn(
+                        'flex w-full items-center gap-3 rounded-xl border bg-white p-2 text-left transition active:scale-[0.99]',
+                        out ? 'border-slate-100 opacity-60' : 'border-slate-200/80 hover:border-indigo-300'
+                      )}
+                    >
+                      {p.image_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={p.image_url} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" />
+                      ) : (
+                        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-black text-slate-400">
+                          {tp(p).slice(0, 2).toUpperCase()}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-bold text-slate-800">{tp(p)}</span>
+                        <span className="block truncate text-[11px] text-slate-400">
+                          {p.sku || p.unit}
+                          {p.is_service ? ` · ${t('pos.service')}` : ''}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right">
+                        <span className="block text-sm font-extrabold text-indigo-700">{inr(priceOf(p, tier))}</span>
+                        <span className={cn('block text-[11px] font-semibold', out ? 'text-rose-500' : 'text-slate-400')}>
+                          {num(p.stock)} {p.unit}
+                        </span>
+                      </span>
+                      {line && (
+                        <span className="grid h-6 min-w-6 shrink-0 place-items-center rounded-full bg-indigo-600 px-1.5 text-[11px] font-black text-white">
+                          {line.qty}
+                        </span>
+                      )}
+                    </button>
+                  );
+                }
                 return (
                   <button
                     key={p.id}
                     onClick={() => addToCart(p)}
-                    disabled={out}
                     className={cn(
                       'group relative flex flex-col justify-between rounded-2xl border bg-white p-3 text-left transition-all',
                       out
-                        ? 'cursor-not-allowed border-slate-100 opacity-55'
+                        ? 'border-slate-100 opacity-70'
                         : 'border-slate-200/80 shadow-sm hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md active:scale-[0.98]'
                     )}
                   >
@@ -917,21 +1265,23 @@ export default function Pos() {
                     </div>
                     <div>
                       <p className="line-clamp-2 min-h-[2.4em] text-[13px] leading-snug font-bold text-slate-800">{tp(p)}</p>
-                      <p className="mt-0.5 truncate text-[10px] text-slate-400">{p.sku || p.unit}</p>
+                      <p className="mt-0.5 truncate text-[11px] text-slate-400">{p.sku || p.unit}</p>
                     </div>
                     <div className="mt-2.5 flex items-end justify-between gap-1">
                       <span className="flex flex-col items-start">
                         <span className="text-base leading-none font-extrabold text-indigo-700">{inr(priceOf(p, tier))}</span>
-                        <span className="mt-1 text-[9px] font-semibold text-slate-400">
+                        <span className="mt-1 text-[10px] font-semibold text-slate-400">
                           R {inr(p.sale_price_r)} · W {inr(p.sale_price_w)}
                         </span>
                       </span>
-                      {out ? (
+                      {p.is_service ? (
+                        <Badge tone="violet">{t('pos.service')}</Badge>
+                      ) : out ? (
                         <Badge tone="rose">{t('pos.outOfStock')}</Badge>
                       ) : low ? (
                         <Badge tone="amber">{num(p.stock)}</Badge>
                       ) : (
-                        <span className="text-[10px] font-semibold text-slate-400">{num(p.stock)} {p.unit}</span>
+                        <span className="text-[11px] font-semibold text-slate-400">{num(p.stock)} {p.unit}</span>
                       )}
                     </div>
                   </button>
@@ -1011,8 +1361,10 @@ export default function Pos() {
                 <div>
                   <p className="text-sm font-bold text-slate-800">{h.label}</p>
                   <p className="text-xs text-slate-500">
-                    {t('pos.itemsInCart', { n: h.cart.reduce((s, l) => s + l.qty, 0) })} ·{' '}
-                    {inr(h.cart.reduce((s, l) => s + l.qty * Number(l.product.sale_price), 0))}
+                    {t('pos.itemsInCart', {
+                      n: (h.payload?.cart || []).reduce((s, l) => s + Number(l.qty || 0), 0),
+                    })}{' '}
+                    · {inr((h.payload?.cart || []).reduce((s, l) => s + Number(l.qty || 0) * Number(l.unit_price || 0), 0))}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1020,7 +1372,7 @@ export default function Pos() {
                     <PlayCircle className="h-3.5 w-3.5" /> {t('pos.resume')}
                   </Button>
                   <button
-                    onClick={() => setHeld((prev) => prev.filter((x) => x.id !== h.id))}
+                    onClick={() => void removeHeld(h.id)}
                     className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-500"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -1095,6 +1447,22 @@ export default function Pos() {
           <Field label={t('inv.barcode')}>
             <Input value={quick.barcode} onChange={(e) => setQuick({ ...quick, barcode: e.target.value })} placeholder="8901234567890" />
           </Field>
+          <Field label={t('inv.gst')}>
+            <Input type="number" min={0} step="0.01" value={quick.gst_percent} onChange={(e) => setQuick({ ...quick, gst_percent: e.target.value })} />
+          </Field>
+          <Field label={t('inv.hsn')}>
+            <Input value={quick.hsn} onChange={(e) => setQuick({ ...quick, hsn: e.target.value })} placeholder="9608" />
+          </Field>
+          <label className="flex items-center gap-2 pt-5 text-xs font-semibold text-slate-600 sm:col-span-2">
+            <input
+              type="checkbox"
+              checked={quick.is_service}
+              onChange={(e) => setQuick({ ...quick, is_service: e.target.checked })}
+              className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+            />
+            {t('inv.isService')}
+            <span className="text-[10px] font-normal text-slate-400">· {t('inv.serviceHint')}</span>
+          </label>
           <Field label={t('pos.productImage')} hint={t('pos.imageHint')} className="sm:col-span-2">
             <ImageUpload value={quick.image_url} onChange={(v) => setQuick({ ...quick, image_url: v })} />
           </Field>

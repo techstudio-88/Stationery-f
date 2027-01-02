@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { DEMO_PASSWORD } from '../lib/demo';
 import {
   ArrowRight,
   BadgeCheck,
@@ -302,7 +303,7 @@ export default function AuthScreen({ onboarding, userEmail, onAuthed, onSignedOu
                         type="button"
                         onClick={() => {
                           setEmail(d.email);
-                          setPassword('Demo@1234');
+                          setPassword(DEMO_PASSWORD);
                           setError(null);
                         }}
                         className={cn(

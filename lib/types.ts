@@ -10,7 +10,9 @@ export interface Shop {
   gstin: string | null;
   invoice_prefix: string;
   invoice_footer: string;
+  upi_id: string | null;
   low_stock_threshold: number;
+  receipt_paper: '58mm' | '80mm' | 'a4';
   invite_code: string;
   created_at: string;
 }
@@ -66,6 +68,8 @@ export interface Product {
   sku: string | null;
   barcode: string | null;
   image_url: string | null;
+  hsn: string | null;
+  is_service: boolean;
   category_id: string | null;
   supplier_id: string | null;
   unit: string;
@@ -282,6 +286,40 @@ export interface TopProduct {
 }
 /* ------------------------- platform / admin ------------------------- */
 
+export interface HeldBillRow {
+  id: string;
+  label: string;
+  payload: {
+    cart: { product_id: string; qty: number; unit_price: number; tier: string }[];
+    customer_id: string | null;
+    discount: string;
+    disc_type: 'flat' | 'pct';
+    mode: string;
+    tier: string;
+    notes: string;
+  };
+  created_at: string;
+}
+
+export interface SaleReturn {
+  id: string;
+  sale_id: string;
+  invoice_no: string;
+  total: number;
+  refund_mode: 'cash' | 'credit' | 'exchange';
+  note: string | null;
+  created_at: string;
+}
+
+export interface Kit {
+  id: string;
+  shop_id: string;
+  name: string;
+  price: number;
+  items: { product_id: string; qty: number }[];
+  is_active: boolean;
+}
+
 export interface ShopSubscription {
   shop_id: string;
   plan_months: number;
@@ -317,6 +355,14 @@ export interface AdminShop {
   last_sale_at: string | null;
   created_at: string;
   last_reminder_at: string | null;
+}
+
+export interface ArchiveRow {
+  shop_id: string;
+  shop_name: string;
+  archived_at: string;
+  sales: number;
+  products: number;
 }
 
 export interface PaymentReminder {

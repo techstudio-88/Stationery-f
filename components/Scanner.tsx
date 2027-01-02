@@ -17,30 +17,39 @@ type QrInstance = {
 type QrCtor = new (id: string) => QrInstance;
 
 /**
- * Camera barcode / QR scanner for the POS (html5-qrcode, loaded lazily so it
- * never runs on the server). Works on Android Chrome, iOS Safari and desktop.
+ * Camera barcode / QR scanner (html5-qrcode, loaded lazily so it never runs on
+ * the server). Works on Android Chrome, iOS Safari and desktop.
+ *
+ * `continuous` keeps the camera open after a hit so a whole basket can be
+ * scanned without reopening the scanner — a cooldown stops duplicate reads of
+ * the same barcode.
  */
 export default function Scanner({
   open,
   onClose,
   onDetected,
+  continuous = true,
 }: {
   open: boolean;
   onClose: () => void;
   onDetected: (code: string) => void;
+  continuous?: boolean;
 }) {
   const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [last, setLast] = useState<string | null>(null);
+  const [count, setCount] = useState(0);
   const scannerRef = useRef<QrInstance | null>(null);
-  const doneRef = useRef(false);
+  const lastRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    doneRef.current = false;
     setError(null);
     setStarting(true);
+    setLast(null);
+    setCount(0);
 
     (async () => {
       try {
@@ -59,9 +68,16 @@ export default function Scanner({
           { facingMode: 'environment' },
           { fps: 12, qrbox: { width: 250, height: 170 }, aspectRatio: 1.6 },
           (text: string) => {
-            if (doneRef.current) return;
-            doneRef.current = true;
+            const now = Date.now();
+            // same barcode twice inside 1.5s = one scan
+            if (lastRef.current.code === text && now - lastRef.current.at < 1500) return;
+            lastRef.current = { code: text, at: now };
+            setLast(text);
+            setCount((c) => c + 1);
             onDetected(text);
+            if (!continuous) {
+              void scannerRef.current?.stop().catch(() => undefined);
+            }
           },
           () => {
             /* per-frame miss, ignore */
@@ -88,7 +104,7 @@ export default function Scanner({
         }
       }
     };
-  }, [open, onDetected, t]);
+  }, [open, onDetected, t, continuous]);
 
   return (
     <Modal
@@ -98,9 +114,15 @@ export default function Scanner({
       sub={t('pos.scanHint')}
       size="sm"
       footer={
-        <Button variant="secondary" onClick={onClose}>
-          {t('pos.stopScan')}
-        </Button>
+        <div className="flex w-full items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-slate-400">
+            {last ? t('pos.lastScanned', { code: last }) : ''}
+          </span>
+          <Button variant="secondary" onClick={onClose}>
+            {t('pos.stopScan')}
+            {count > 0 ? ` (${count})` : ''}
+          </Button>
+        </div>
       }
     >
       <div className="relative overflow-hidden rounded-2xl bg-slate-900">

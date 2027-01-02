@@ -22,6 +22,21 @@ Built with **Next.js 15 (App Router) + React 19 + Tailwind CSS 4 + Supabase** (A
 | **Reports** | Week / month / 30-day / custom range: revenue, profit, margin, avg bill, discounts, expenses, net; daily sales chart, top products, payment-mode split, stock valuation; CSV exports (sales, products, stock) |
 | **Settings** | Shop profile (name, GSTIN, invoice prefix/footer, low-stock level), language switch, invite code, JSON backup, activity log, replay intro |
 
+## 🆕 Counter features (latest pass)
+
+| Area | What you get |
+| --- | --- |
+| **Services** | Photocopy / print / lamination / binding as products flagged *service* — billable, GST-able, never touches stock |
+| **Kits & book sets** | "Class 5 set" style bundles — one tap adds every product, kit price split across lines |
+| **Returns & exchange** | Sales → *Return*: pick items + qty, refund in cash / adjust udhaar / exchange; stock goes back, over-return is blocked server-side |
+| **Quotation** | POS prints a rate quotation (no invoice number, no stock movement) |
+| **HSN & GST** | HSN per product, HSN-wise GST summary, GSTR-1 CSV export, "missing HSN" warning |
+| **Offline billing** | PWA (manifest + service worker); bills queued in `localStorage` when the network drops and replayed automatically on reconnect |
+| **Counter UX** | Continuous camera scanning, USB barcode + Enter in search, grid/list view, held bills persisted in Postgres, negative stock allowed, ₹100/200/500 note buttons, UPI QR on the bill, keyboard shortcuts (`F2` search, `Ctrl+Enter` complete) |
+| **Customers** | WhatsApp udhaar reminder (pre-filled message), credit-limit over-limit warning at the counter |
+| **Reports** | Season reorder list (30-day cover), dead stock (60+ days unsold), HSN/GST summary |
+| **Settings** | UPI ID, receipt paper size (58 mm / 80 mm / A4) |
+
 ## 👥 Roles (enforced by Postgres Row Level Security)
 
 | Role | Can do |
@@ -55,14 +70,12 @@ all security lives in RLS.
 
 ### Demo accounts (shop: *Sharma Stationery*, invite code `KALAM1`)
 
-| Role | Email | Password |
-| --- | --- | --- |
-| Owner | `owner@kalamkosh.in` | `Demo@1234` |
-| Manager | `manager@kalamkosh.in` | `Demo@1234` |
-| Cashier | `cashier@kalamkosh.in` | `Demo@1234` |
-| Worker | `worker@kalamkosh.in` | `Demo@1234` |
+Four role accounts — owner, manager, cashier, worker (`@kalamkosh.in`) — live in their own demo
+shop with sample data. **Credentials are intentionally not written down in this repo**: the sign-in
+screen has one-tap demo cards that fill and sign in for you, and the password lives only in Supabase
+Auth. Never share a real password in code or docs — rotate it instead.
 
-The sign-in screen has one-tap buttons that fill these in. You can also create a brand-new shop
+You can also create a brand-new shop
 (*New shop* tab) — it is seeded with 8 categories and 35 realistic stationery products — or join an
 existing shop as staff with the owner's 6-letter invite code (*Staff join* tab).
 
@@ -79,12 +92,19 @@ existing shop as staff with the owner's 6-letter invite code (*Staff join* tab).
 | `create_shop(name, owner, phone)` | Owner signup → creates shop + invite code + seeds categories/products/suppliers/customers/employees |
 | `join_shop(code, name, phone)` | Staff signup with invite code → joins as `worker`, creates employee row |
 | `adjust_stock(product, type, qty, note)` | Stock in/out/set with movement ledger + activity log |
-| `create_sale(payload jsonb)` | Atomic billing: validates stock, writes sale + items, decrements stock, logs movements, updates customer udhaar, computes profit/GST |
+| `create_sale(payload jsonb)` | Atomic billing: writes sale + items, deducts stock (services skipped, stock may go negative), split payments, per-line tier, udhaar, profit/GST |
+| `create_return(payload jsonb)` | Return/exchange: qty-vs-sold check, restock `return` movement, cash/credit/exchange refund |
 | `create_purchase(payload jsonb)` | Atomic purchase: adds stock, updates latest cost, tracks supplier payable |
 | `record_collection(party_type, party, amount, mode, note)` | Customer receipt / supplier payment, adjusts balance |
 | `regenerate_invite_code()` | Owner-only invite code rotation |
 | `set_staff_status(profile, role, active)` | Owner-only role/activation change, syncs employee row |
 | `daily_sales(from, to)` / `top_products(from, to, limit)` | Report aggregates |
+
+**Later tables:** `held_bills`, `sale_returns`, `kits`, `shop_archive` (service-role only).
+
+**Migrations live in `supabase/migrations/`** — `001_counter_upgrades.sql` (columns, tables, RLS)
+and `002_rpc_rules.sql` (`create_sale`, `create_return`, `purge_expired_shops_internal`,
+`admin_archive_*`). Both are idempotent and mirror exactly what is applied on the live project.
 
 **Invoices** are numbered `<prefix>-YYMMDD-<seq>` from a shared sequence; prices are GST-inclusive
 and tax is extracted per line (`line × gst / (100 + gst)`).
@@ -106,6 +126,8 @@ components/
   Splash.tsx         animated logo intro
   AuthScreen.tsx     sign in · new shop · staff join (+ demo accounts)
   Receipt.tsx        printable tax invoice (body-level print portal)
+  Scanner.tsx        continuous camera barcode/QR scanner (html5-qrcode)
+  Pwa.tsx            install/offline banner (manifest + service worker)
   Logo.tsx           SVG brand mark + wordmark
   ui.tsx             buttons, cards, inputs, modal, tabs, badges…
   pages/             Dashboard, Pos, Inventory, Purchases, Customers,
@@ -126,7 +148,9 @@ Platform-owner panel, password protected (separate Supabase session, so it never
 - **Deactivate** a shop → its users see a "Subscription inactive" screen with the recharge UPI ID
 - **Owner password** generator (fresh random password for that shop's owner)
 - **Payment reminders** carrying our UPI ID (`8859985492@fam`) — one-click WhatsApp / copy, logged per shop
-- **90-day data safety**: an expired shop's data is kept 90 days, then deleted automatically (a sweep runs on every admin page load, plus a manual *Purge now*)
+- **90-day data safety**: an expired shop's data is kept 90 days, then deleted automatically (a sweep runs on every admin page load, plus a manual *Purge now*). Before anything is deleted a JSON snapshot is written to `shop_archive`, and the panel warns you in advance how many shops are inside the last 30 days of grace
+- **Archive download**: every deleted shop's full snapshot (products, customers, sales, purchases, expenses) stays downloadable from the panel — "deleted" never means "gone forever"
+- The panel uses its own Supabase session, and the admin password is a strong one stored only in Supabase Auth (never in the repo)
 
 New shops created from *Create my shop* start **empty** (no demo data) and get **1 month automatically**. The demo shop (`owner@kalamkosh.in`) keeps its sample data and stays active.
 
