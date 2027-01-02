@@ -1,4 +1,5 @@
 import { ADMIN_EMAIL, adminSupabase, supabase } from './supabase';
+import type { Payment } from './types';
 import type {
   ActivityLog,
   AdminShop,
@@ -164,6 +165,8 @@ export async function saveProduct(shopId: string, p: Partial<Product> & { name: 
     unit: p.unit || 'pcs',
     purchase_price: Number(p.purchase_price ?? 0),
     sale_price: Number(p.sale_price ?? 0),
+    sale_price_r: Number(p.sale_price_r ?? p.sale_price ?? 0),
+    sale_price_w: Number(p.sale_price_w ?? p.sale_price ?? 0),
     mrp: p.mrp == null || p.mrp === ('' as unknown) ? null : Number(p.mrp),
     gst_percent: Number(p.gst_percent ?? 0),
     min_stock: Number(p.min_stock ?? 5),
@@ -256,6 +259,7 @@ export async function saveCustomer(shopId: string, c: Partial<Customer> & { name
     address: c.address || null,
     gstin: c.gstin || null,
     credit_limit: Number(c.credit_limit ?? 0),
+    price_tier: c.price_tier || 'normal',
     notes: c.notes || null,
   };
   if (c.id) {
@@ -309,7 +313,9 @@ export interface SalePayload {
   payment_mode: 'cash' | 'upi' | 'card' | 'credit';
   paid_amount: number;
   notes: string | null;
-  items: { product_id: string; qty: number; unit_price: number; discount?: number }[];
+  price_tier?: string;
+  payments?: Payment[] | null;
+  items: { product_id: string; qty: number; unit_price: number; discount?: number; price_tier?: string }[];
 }
 
 export interface SaleResult {

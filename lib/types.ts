@@ -50,6 +50,13 @@ export interface Supplier {
   created_at: string;
 }
 
+export type PriceTier = 'normal' | 'retail' | 'wholesale';
+
+export interface Payment {
+  mode: 'cash' | 'upi' | 'card';
+  amount: number;
+}
+
 export interface Product {
   id: string;
   shop_id: string;
@@ -63,7 +70,12 @@ export interface Product {
   supplier_id: string | null;
   unit: string;
   purchase_price: number;
+  /** normal / counter rate */
   sale_price: number;
+  /** retail (small shop) rate */
+  sale_price_r: number;
+  /** wholesale (bulk) rate */
+  sale_price_w: number;
   mrp: number | null;
   gst_percent: number;
   stock: number;
@@ -82,6 +94,7 @@ export interface Customer {
   gstin: string | null;
   credit_limit: number;
   balance: number;
+  price_tier: PriceTier;
   notes: string | null;
   created_at: string;
 }
@@ -115,6 +128,8 @@ export interface Sale {
   payment_mode: 'cash' | 'upi' | 'card' | 'credit';
   change_amount: number;
   profit: number;
+  price_tier?: string | null;
+  payments?: Payment[] | null;
   notes: string | null;
   created_by: string | null;
   created_at: string;
@@ -138,6 +153,7 @@ export interface SaleItem {
   tax_amount: number;
   cost_price: number;
   line_total: number;
+  price_tier?: string | null;
 }
 
 export interface Purchase {

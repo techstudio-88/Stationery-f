@@ -63,6 +63,8 @@ interface ProductForm {
   unit: string;
   purchase_price: string;
   sale_price: string;
+  sale_price_r: string;
+  sale_price_w: string;
   mrp: string;
   gst_percent: string;
   stock: string;
@@ -83,6 +85,8 @@ const emptyProduct: ProductForm = {
   unit: 'pcs',
   purchase_price: '',
   sale_price: '',
+  sale_price_r: '',
+  sale_price_w: '',
   mrp: '',
   gst_percent: '0',
   stock: '0',
@@ -187,6 +191,8 @@ export default function Inventory() {
       unit: p.unit,
       purchase_price: String(p.purchase_price),
       sale_price: String(p.sale_price),
+      sale_price_r: String(p.sale_price_r ?? p.sale_price),
+      sale_price_w: String(p.sale_price_w ?? p.sale_price),
       mrp: p.mrp == null ? '' : String(p.mrp),
       gst_percent: String(p.gst_percent),
       stock: String(p.stock),
@@ -214,6 +220,8 @@ export default function Inventory() {
         unit: pForm.unit,
         purchase_price: Number(pForm.purchase_price) || 0,
         sale_price: Number(pForm.sale_price) || 0,
+        sale_price_r: Number(pForm.sale_price_r) || Number(pForm.sale_price) || 0,
+        sale_price_w: Number(pForm.sale_price_w) || Number(pForm.sale_price) || 0,
         mrp: pForm.mrp === '' ? null : Number(pForm.mrp),
         gst_percent: Number(pForm.gst_percent) || 0,
         stock: Number(pForm.stock) || 0,
@@ -446,7 +454,9 @@ export default function Inventory() {
                         </td>
                         <td className="px-3 py-2.5 text-right">
                           <p className="font-bold text-slate-800">{inr(p.sale_price)}</p>
-                          <p className="text-[10px] text-slate-400">{inr(p.purchase_price)}</p>
+                          <p className="text-[10px] text-slate-400">
+                            R {inr(p.sale_price_r)} · W {inr(p.sale_price_w)}
+                          </p>
                         </td>
                         <td className="px-3 py-2.5 text-right">
                           <Badge tone={out ? 'rose' : low ? 'amber' : 'emerald'}>
@@ -661,9 +671,16 @@ export default function Inventory() {
           <Field label={t('inv.purchasePrice')}>
             <Input type="number" step="0.01" value={pForm.purchase_price} onChange={(e) => setPForm({ ...pForm, purchase_price: e.target.value })} placeholder="0" />
           </Field>
-          <Field label={t('inv.salePrice')}>
-            <Input type="number" step="0.01" value={pForm.sale_price} onChange={(e) => setPForm({ ...pForm, sale_price: e.target.value })} placeholder="0" />
+          <Field label={t('inv.salePrice')} hint={t('tier.normal')}>
+            <Input type="number" min={0} step="0.01" value={pForm.sale_price} onChange={(e) => setPForm({ ...pForm, sale_price: e.target.value })} placeholder="0" />
           </Field>
+          <Field label={t('inv.priceRetail')}>
+            <Input type="number" min={0} step="0.01" value={pForm.sale_price_r} onChange={(e) => setPForm({ ...pForm, sale_price_r: e.target.value })} placeholder={pForm.sale_price || '0'} />
+          </Field>
+          <Field label={t('inv.priceWholesale')}>
+            <Input type="number" min={0} step="0.01" value={pForm.sale_price_w} onChange={(e) => setPForm({ ...pForm, sale_price_w: e.target.value })} placeholder={pForm.sale_price || '0'} />
+          </Field>
+          <p className="text-[11px] leading-relaxed text-slate-400 sm:col-span-2">{t('inv.priceHint')}</p>
           <Field label={t('inv.mrp')}>
             <Input type="number" step="0.01" value={pForm.mrp} onChange={(e) => setPForm({ ...pForm, mrp: e.target.value })} placeholder="0" />
           </Field>

@@ -24,14 +24,18 @@ import { ReceiptModal } from '../Receipt';
 import Scanner from '../Scanner';
 import { ImageUpload } from '../ImageUpload';
 import { useApp } from '../../lib/app-context';
-import { useI18n } from '../../lib/i18n';
+import { useI18n, type TKey } from '../../lib/i18n';
 import { createSale, getSaleItems, listCategories, listCustomers, listProducts, saveProduct } from '../../lib/db';
 import { inr, num } from '../../lib/format';
-import type { Category, Customer, Product, Sale, SaleItem } from '../../lib/types';
+import type { Category, Customer, Payment, PriceTier, Product, Sale, SaleItem } from '../../lib/types';
 
 interface CartLine {
   product: Product;
   qty: number;
+  /** rate actually charged for this line (defaults to the active price list) */
+  unit_price: number;
+  /** which list the rate came from */
+  tier: PriceTier;
 }
 
 interface HeldBill {
@@ -42,6 +46,8 @@ interface HeldBill {
   discount: string;
   mode: PayMode;
   notes: string;
+  discType: 'flat' | 'pct';
+  tier: PriceTier;
 }
 
 type PayMode = 'cash' | 'upi' | 'card' | 'credit';
@@ -64,6 +70,12 @@ export default function Pos() {
   const [paid, setPaid] = useState('');
   const [mode, setMode] = useState<PayMode>('cash');
   const [notes, setNotes] = useState('');
+  const [tier, setTier] = useState<PriceTier>('normal');
+  const [discType, setDiscType] = useState<'flat' | 'pct'>('flat');
+  const [split, setSplit] = useState(false);
+  const [splits, setSplits] = useState<{ mode: 'cash' | 'upi' | 'card'; amount: string }[]>([
+    { mode: 'cash', amount: '' },
+  ]);
   const [held, setHeld] = useState<HeldBill[]>([]);
   const [heldOpen, setHeldOpen] = useState(false);
 
@@ -77,6 +89,8 @@ export default function Pos() {
   const [quick, setQuick] = useState({
     name: '',
     sale_price: '',
+    sale_price_r: '',
+    sale_price_w: '',
     purchase_price: '',
     stock: '1',
     unit: 'pcs',
@@ -87,6 +101,8 @@ export default function Pos() {
   const emptyQuick = {
     name: '',
     sale_price: '',
+    sale_price_r: '',
+    sale_price_w: '',
     purchase_price: '',
     stock: '1',
     unit: 'pcs',
@@ -143,20 +159,32 @@ export default function Pos() {
     });
   }, [products, search, catId]);
 
+  /* --------------------- price lists (normal / retail / wholesale) --- */
+  const priceOf = useCallback(
+    (p: Product, tl: PriceTier) =>
+      tl === 'wholesale' ? Number(p.sale_price_w) : tl === 'retail' ? Number(p.sale_price_r) : Number(p.sale_price),
+    []
+  );
+
   /* ----------------------------- totals ----------------------------- */
-  const subtotal = cart.reduce((s, l) => s + l.qty * Number(l.product.sale_price), 0);
-  const disc = Math.min(Math.max(Number(discount) || 0, 0), subtotal);
+  const subtotal = cart.reduce((s, l) => s + l.qty * Number(l.unit_price), 0);
+  const discInput = Math.max(Number(discount) || 0, 0);
+  const disc =
+    discType === 'pct'
+      ? Math.min(Math.round((subtotal * Math.min(discInput, 100)) / 100), subtotal)
+      : Math.min(discInput, subtotal);
   const grand = Math.max(subtotal - disc, 0);
   const taxIncluded = useMemo(() => {
     const raw = cart.reduce((s, l) => {
-      const lt = l.qty * Number(l.product.sale_price);
+      const lt = l.qty * Number(l.unit_price);
       const g = Number(l.product.gst_percent);
       return s + (lt * g) / (100 + g);
     }, 0);
     return subtotal > 0 ? (raw * grand) / subtotal : 0;
   }, [cart, subtotal, grand]);
 
-  const paidNum = mode === 'credit' ? 0 : paid === '' ? grand : Math.max(Number(paid) || 0, 0);
+  const splitTotal = splits.reduce((s, x) => s + Math.max(Number(x.amount) || 0, 0), 0);
+  const paidNum = mode === 'credit' ? 0 : split ? splitTotal : paid === '' ? grand : Math.max(Number(paid) || 0, 0);
   const change = Math.max(paidNum - grand, 0);
   const due = mode === 'credit' ? grand : Math.max(grand - paidNum, 0);
   const cartCount = cart.reduce((s, l) => s + l.qty, 0);
@@ -166,7 +194,7 @@ export default function Pos() {
     if (Number(p.stock) <= 0) return;
     setCart((prev) => {
       const idx = prev.findIndex((l) => l.product.id === p.id);
-      if (idx === -1) return [...prev, { product: p, qty: 1 }];
+      if (idx === -1) return [...prev, { product: p, qty: 1, unit_price: priceOf(p, tier), tier }];
       const next = [...prev];
       const max = Number(p.stock);
       next[idx] = { ...next[idx], qty: Math.min(next[idx].qty + 1, max) };
@@ -196,7 +224,7 @@ export default function Pos() {
       }
       setCart((prev) => {
         const idx = prev.findIndex((l) => l.product.id === found.id);
-        if (idx === -1) return [...prev, { product: found, qty: 1 }];
+        if (idx === -1) return [...prev, { product: found, qty: 1, unit_price: priceOf(found, tier), tier }];
         const next = [...prev];
         next[idx] = { ...next[idx], qty: Math.min(next[idx].qty + 1, Number(found.stock)) };
         return next;
@@ -204,7 +232,7 @@ export default function Pos() {
       toast(t('pos.scanAdded', { name: found.name }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [products, toast, t]
+    [products, toast, t, tier, priceOf]
   );
 
   const submitQuickAdd = async (e: React.FormEvent) => {
@@ -221,6 +249,8 @@ export default function Pos() {
         unit: quick.unit,
         purchase_price: Number(quick.purchase_price) || 0,
         sale_price: Number(quick.sale_price) || 0,
+        sale_price_r: Number(quick.sale_price_r) || Number(quick.sale_price) || 0,
+        sale_price_w: Number(quick.sale_price_w) || Number(quick.sale_price) || 0,
         gst_percent: 0,
         stock: Number(quick.stock) || 0,
         min_stock: 5,
@@ -232,7 +262,11 @@ export default function Pos() {
         (p) => (quick.barcode.trim() && (p.barcode || '') === quick.barcode.trim()) || p.name === quick.name.trim()
       );
       if (created && Number(created.stock) > 0) {
-        setCart((prev) => (prev.some((l) => l.product.id === created.id) ? prev : [...prev, { product: created, qty: 1 }]));
+        setCart((prev) =>
+          prev.some((l) => l.product.id === created.id)
+            ? prev
+            : [...prev, { product: created, qty: 1, unit_price: priceOf(created, tier), tier }]
+        );
       }
       toast(t('pos.quickSaved'));
       setQuickOpen(false);
@@ -253,6 +287,13 @@ export default function Pos() {
   };
 
   const removeLine = (id: string) => setCart((prev) => prev.filter((l) => l.product.id !== id));
+  /** negotiated rate for a line (tap the rate to change it) */
+  const setLinePrice = (id: string, price: number) =>
+    setCart((prev) => prev.map((l) => (l.product.id === id ? { ...l, unit_price: Math.max(price, 0) } : l)));
+  const setSplitRow = (i: number, patch: Partial<{ mode: 'cash' | 'upi' | 'card'; amount: string }>) =>
+    setSplits((prev) => prev.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  const addSplitRow = () => setSplits((prev) => [...prev, { mode: 'upi', amount: '' }]);
+  const removeSplitRow = (i: number) => setSplits((prev) => prev.filter((_, idx) => idx !== i));
 
   const clearCart = () => {
     setCart([]);
@@ -267,7 +308,7 @@ export default function Pos() {
     const label = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
     setHeld((prev) => [
       ...prev,
-      { id: `${Date.now()}`, label, cart, customerId, discount, mode, notes },
+      { id: `${Date.now()}`, label, cart, customerId, discount, mode, notes, discType, tier },
     ]);
     clearCart();
     toast(t('pos.hold') + ' ✓', 'info');
@@ -277,6 +318,8 @@ export default function Pos() {
     setCart(h.cart);
     setCustomerId(h.customerId);
     setDiscount(h.discount);
+    setDiscType(h.discType || 'flat');
+    setTier(h.tier || 'normal');
     setMode(h.mode);
     setNotes(h.notes);
     setHeld((prev) => prev.filter((x) => x.id !== h.id));
@@ -302,11 +345,19 @@ export default function Pos() {
         discount: disc,
         payment_mode: mode,
         paid_amount: mode === 'credit' ? 0 : paidNum,
+        price_tier: tier,
+        payments:
+          mode === 'credit' || !split
+            ? null
+            : splits
+                .map((x) => ({ mode: x.mode, amount: Math.max(Number(x.amount) || 0, 0) }))
+                .filter((x) => x.amount > 0),
         notes: notes.trim() || null,
         items: cart.map((l) => ({
           product_id: l.product.id,
           qty: l.qty,
-          unit_price: Number(l.product.sale_price),
+          unit_price: Number(l.unit_price),
+          price_tier: l.tier,
         })),
       });
       const items = await getSaleItems(res.id);
@@ -323,6 +374,13 @@ export default function Pos() {
         paid_amount: res.paid_amount,
         due_amount: res.due_amount,
         payment_mode: mode,
+        price_tier: tier,
+        payments:
+          mode === 'credit' || !split
+            ? null
+            : splits
+                .map((x) => ({ mode: x.mode, amount: Math.max(Number(x.amount) || 0, 0) }))
+                .filter((x) => x.amount > 0),
         change_amount: res.change_amount,
         profit: res.profit,
         notes: notes.trim() || null,
@@ -332,6 +390,9 @@ export default function Pos() {
       };
       setReceipt({ sale, items });
       setCartOpen(false);
+      setSplits([{ mode: 'cash', amount: '' }]);
+      setSplit(false);
+      setDiscType('flat');
       toast(t('pos.saleDone', { inv: res.invoice_no }));
       clearCart();
       await load();
@@ -384,11 +445,20 @@ export default function Pos() {
 
     {/* customer */}
     <Field label={t('pos.customer')} className="mb-3">
-      <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+      <Select
+        value={customerId}
+        onChange={(e) => {
+          const id = e.target.value;
+          setCustomerId(id);
+          const c = customers.find((x) => x.id === id);
+          if (c?.price_tier) setTier(c.price_tier);
+        }}
+      >
         <option value="">{t('common.walkIn')}</option>
         {customers.map((c) => (
           <option key={c.id} value={c.id}>
             {c.name}
+            {c.price_tier && c.price_tier !== 'normal' ? ` (${t(`tier.${c.price_tier}` as TKey)})` : ''}
             {Number(c.balance) > 0 ? ` — ${t('cus.owes')} ${inr(c.balance)}` : ''}
           </option>
         ))}
@@ -415,15 +485,13 @@ export default function Pos() {
                 <div className="min-w-0">
                   <p className="truncate text-xs font-bold text-slate-800">{tp(l.product)}</p>
                   <p className="text-[10px] text-slate-400">
-                    {inr(l.product.sale_price)} × {num(l.qty)}
+                    {inr(l.unit_price)} × {num(l.qty)}
                     {Number(l.product.gst_percent) > 0 && ` · GST ${num(l.product.gst_percent)}%`}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-extrabold text-slate-800">
-                  {inr(l.qty * Number(l.product.sale_price))}
-                </span>
+                <span className="text-xs font-extrabold text-slate-800">{inr(l.qty * Number(l.unit_price))}</span>
                 <button onClick={() => removeLine(l.product.id)} className="rounded-md p-1 text-slate-300 hover:bg-rose-50 hover:text-rose-500">
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -454,6 +522,21 @@ export default function Pos() {
                 {t('pos.inStock', { n: num(l.product.stock) })}
               </span>
             </div>
+            <div className="mt-2 flex items-center gap-1.5">
+              <span className="text-[10px] font-semibold text-slate-400">{t('pos.lineRate')}</span>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                value={l.unit_price}
+                onChange={(e) => setLinePrice(l.product.id, Number(e.target.value) || 0)}
+                className="h-7 w-20 rounded-lg border border-slate-200 bg-white px-2 text-right text-xs font-bold outline-none focus:border-indigo-400"
+                aria-label={t('pos.lineRate')}
+              />
+              {l.tier !== 'normal' && (
+                <Badge tone={l.tier === 'wholesale' ? 'indigo' : 'violet'}>{t(`tier.${l.tier}` as TKey)}</Badge>
+              )}
+            </div>
           </div>
         ))}
       </div>
@@ -462,12 +545,31 @@ export default function Pos() {
     {/* discount */}
     <div className="mb-3 flex items-center gap-2">
       <span className="text-xs font-semibold text-slate-500">{t('pos.discount')}</span>
+      <div className="flex shrink-0 rounded-lg bg-slate-100 p-0.5">
+        {(['flat', 'pct'] as const).map((dt) => (
+          <button
+            key={dt}
+            onClick={() => {
+              setDiscType(dt);
+              setDiscount('0');
+            }}
+            className={cn(
+              'rounded-md px-2 py-1 text-[11px] font-black transition',
+              discType === dt ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-400'
+            )}
+          >
+            {dt === 'flat' ? '₹' : '%'}
+          </button>
+        ))}
+      </div>
       <div className="relative flex-1">
-        <span className="absolute top-1/2 left-2.5 -translate-y-1/2 text-xs font-bold text-slate-400">₹</span>
+        <span className="absolute top-1/2 left-2.5 -translate-y-1/2 text-xs font-bold text-slate-400">
+          {discType === 'flat' ? '₹' : '%'}
+        </span>
         <Input
           type="number"
           min={0}
-          max={subtotal}
+          max={discType === 'pct' ? 100 : subtotal}
           value={discount}
           onChange={(e) => setDiscount(e.target.value)}
           className="h-9 pl-6 text-right text-sm font-bold"
@@ -529,6 +631,8 @@ export default function Pos() {
       </div>
     ) : (
       <div className="mt-3 space-y-2">
+        {!split && (
+          <>
         <Field label={t('pos.paid')}>
           <Input
             type="number"
@@ -556,6 +660,73 @@ export default function Pos() {
             </button>
           ))}
         </div>
+          </>
+        )}
+
+        <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-600">
+          <input
+            type="checkbox"
+            checked={split}
+            onChange={(e) => {
+              setSplit(e.target.checked);
+              setPaid('');
+            }}
+            className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+          />
+          {t('pos.split')}
+          <span className="hidden text-slate-400 sm:inline">· {t('pos.splitHint')}</span>
+        </label>
+
+        {split && (
+          <div className="space-y-1.5">
+            {splits.map((sp, i) => (
+              <div key={i} className="flex items-center gap-1.5">
+                <Select
+                  value={sp.mode}
+                  onChange={(e) => setSplitRow(i, { mode: e.target.value as 'cash' | 'upi' | 'card' })}
+                  className="h-9 w-28 shrink-0 text-xs"
+                >
+                  <option value="cash">{t('pos.cash')}</option>
+                  <option value="upi">{t('pos.upi')}</option>
+                  <option value="card">{t('pos.card')}</option>
+                </Select>
+                <Input
+                  type="number"
+                  min={0}
+                  value={sp.amount}
+                  placeholder="0"
+                  onChange={(e) => setSplitRow(i, { amount: e.target.value })}
+                  className="h-9 flex-1 text-right text-sm font-bold"
+                />
+                {splits.length > 1 && (
+                  <button
+                    onClick={() => removeSplitRow(i)}
+                    className="rounded-md p-1.5 text-slate-300 hover:bg-rose-50 hover:text-rose-500"
+                    aria-label={t('common.delete')}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+            <button
+              onClick={addSplitRow}
+              className="w-full rounded-lg border border-dashed border-slate-300 py-1.5 text-[11px] font-bold text-slate-500 hover:border-indigo-300 hover:text-indigo-600"
+            >
+              {t('pos.addPayment')}
+            </button>
+            <div className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold">
+              <span className="text-slate-500">{t('pos.paid')}</span>
+              <span className="text-slate-800">{inr(splitTotal)}</span>
+            </div>
+            {grand - splitTotal > 0 && (
+              <p className="text-right text-[11px] font-bold text-rose-600">
+                {t('pos.remaining')}: {inr(grand - splitTotal)}
+              </p>
+            )}
+          </div>
+        )}
+
         {(change > 0 || due > 0) && (
           <div className="flex gap-2">
             {change > 0 && (
@@ -651,6 +822,25 @@ export default function Pos() {
             </Button>
           </div>
 
+          {/* price list: normal / retail / wholesale */}
+          <div className="flex items-center gap-1.5 rounded-xl bg-white p-1 ring-1 ring-slate-200">
+            <span className="hidden pl-2 text-[10px] font-bold tracking-wide text-slate-400 uppercase sm:block">
+              {t('tier.label')}
+            </span>
+            {(['normal', 'retail', 'wholesale'] as PriceTier[]).map((tl) => (
+              <button
+                key={tl}
+                onClick={() => setTier(tl)}
+                className={cn(
+                  'flex-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition',
+                  tier === tl ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50'
+                )}
+              >
+                {t(`tier.${tl}` as TKey)}
+              </button>
+            ))}
+          </div>
+
           {/* category chips */}
           <div className="thin-scroll -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
             <button
@@ -730,7 +920,12 @@ export default function Pos() {
                       <p className="mt-0.5 truncate text-[10px] text-slate-400">{p.sku || p.unit}</p>
                     </div>
                     <div className="mt-2.5 flex items-end justify-between gap-1">
-                      <span className="text-base font-extrabold text-indigo-700">{inr(p.sale_price)}</span>
+                      <span className="flex flex-col items-start">
+                        <span className="text-base leading-none font-extrabold text-indigo-700">{inr(priceOf(p, tier))}</span>
+                        <span className="mt-1 text-[9px] font-semibold text-slate-400">
+                          R {inr(p.sale_price_r)} · W {inr(p.sale_price_w)}
+                        </span>
+                      </span>
                       {out ? (
                         <Badge tone="rose">{t('pos.outOfStock')}</Badge>
                       ) : low ? (
@@ -865,6 +1060,12 @@ export default function Pos() {
           </Field>
           <Field label={t('inv.salePrice')} required>
             <Input type="number" min={0} step="0.01" value={quick.sale_price} onChange={(e) => setQuick({ ...quick, sale_price: e.target.value })} placeholder="20" />
+          </Field>
+          <Field label={t('inv.priceRetail')}>
+            <Input type="number" min={0} step="0.01" value={quick.sale_price_r} onChange={(e) => setQuick({ ...quick, sale_price_r: e.target.value })} placeholder={quick.sale_price || '0'} />
+          </Field>
+          <Field label={t('inv.priceWholesale')}>
+            <Input type="number" min={0} step="0.01" value={quick.sale_price_w} onChange={(e) => setQuick({ ...quick, sale_price_w: e.target.value })} placeholder={quick.sale_price || '0'} />
           </Field>
           <Field label={t('inv.purchasePrice')}>
             <Input type="number" min={0} step="0.01" value={quick.purchase_price} onChange={(e) => setQuick({ ...quick, purchase_price: e.target.value })} placeholder="12" />

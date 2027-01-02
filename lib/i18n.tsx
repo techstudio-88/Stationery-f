@@ -646,6 +646,29 @@ export const en = {
   /* ---- cart taskbar ---- */
   "pos.viewCart": "View cart",
   "pos.hideCart": "Hide cart",
+
+  /* ---- multi rate / split payment ---- */
+  "tier.normal": "Normal",
+  "tier.retail": "Retail",
+  "tier.wholesale": "Wholesale",
+  "tier.label": "Price list",
+  "tier.hint": "One product, 3 rates — choose the list you are billing on",
+  "inv.priceNormal": "Normal rate",
+  "inv.priceRetail": "Retail rate",
+  "inv.priceWholesale": "Wholesale rate",
+  "inv.priceHint": "Same product, three rates — POS me bill banate waqt list chunein",
+  "cus.priceTier": "Price list",
+  "cus.priceTierHint": "Default rate for this customer — POS me select karte hi lag jayega",
+  "pos.split": "Split payment",
+  "pos.splitHint": "Cash + UPI + Card ek hi bill me",
+  "pos.addPayment": "+ Add payment",
+  "pos.remaining": "Remaining",
+  "pos.lineRate": "Rate",
+  "pos.discountPct": "Discount %",
+  "pos.discountFlat": "Discount ₹",
+  "pos.tierSwitched": "{tier} rate list chalu",
+  "receipt.paidVia": "Paid via",
+  "receipt.tier": "Rate",
 } as const;
 
 export type TKey = keyof typeof en;
@@ -1275,6 +1298,29 @@ const hi: Record<TKey, string> = {
   "pos.quickSaved": "प्रोडक्ट जुड़ गया",
   "pos.needNamePrice": "नाम और सेल प्राइस ज़रूरी है",
   "pos.noCamera": "कैमरा नहीं मिला — बारकोड मैन्युअली टाइप करें",
+
+  /* ---- multi rate / split payment ---- */
+  "tier.normal": "सामान्य",
+  "tier.retail": "खुदरा",
+  "tier.wholesale": "थोक",
+  "tier.label": "रेट लिस्ट",
+  "tier.hint": "एक ही प्रोडक्ट, तीन रेट — बिल किस रेट पर बन रहा है वो चुनें",
+  "inv.priceNormal": "सामान्य रेट",
+  "inv.priceRetail": "खुदरा रेट",
+  "inv.priceWholesale": "थोक रेट",
+  "inv.priceHint": "एक ही प्रोडक्ट, तीन रेट — POS में बिल बनाते समय लिस्ट चुनें",
+  "cus.priceTier": "रेट लिस्ट",
+  "cus.priceTierHint": "इस कस्टमर का डिफ़ॉल्ट रेट — POS में चुनते ही लग जाएगा",
+  "pos.split": "स्प्लिट पेमेंट",
+  "pos.splitHint": "कैश + UPI + कार्ड एक ही बिल में",
+  "pos.addPayment": "+ पेमेंट जोड़ें",
+  "pos.remaining": "बाकी",
+  "pos.lineRate": "रेट",
+  "pos.discountPct": "डिस्काउंट %",
+  "pos.discountFlat": "डिस्काउंट ₹",
+  "pos.tierSwitched": "{tier} रेट लिस्ट चालू",
+  "receipt.paidVia": "किससे दिया",
+  "receipt.tier": "रेट",
 };
 
 /* ------------------------------------------------------------------ */
@@ -1902,6 +1948,29 @@ const hinglish: Record<TKey, string> = {
   "pos.quickSaved": "Product add ho gaya",
   "pos.needNamePrice": "Naam aur sale price zaroori hai",
   "pos.noCamera": "Camera nahi mila — barcode manually type karein",
+
+  /* ---- multi rate / split payment ---- */
+  "tier.normal": "Normal",
+  "tier.retail": "Retail",
+  "tier.wholesale": "Wholesale",
+  "tier.label": "Rate list",
+  "tier.hint": "Ek hi product, teen rate — bill kis rate par bana rahe hain wo chunein",
+  "inv.priceNormal": "Normal rate",
+  "inv.priceRetail": "Retail rate",
+  "inv.priceWholesale": "Wholesale rate",
+  "inv.priceHint": "Same product, teen rate — POS me bill banate waqt list chunein",
+  "cus.priceTier": "Rate list",
+  "cus.priceTierHint": "Is customer ka default rate — POS me select karte hi lag jayega",
+  "pos.split": "Split payment",
+  "pos.splitHint": "Cash + UPI + Card ek hi bill me",
+  "pos.addPayment": "+ Payment jodein",
+  "pos.remaining": "Baki",
+  "pos.lineRate": "Rate",
+  "pos.discountPct": "Discount %",
+  "pos.discountFlat": "Discount ₹",
+  "pos.tierSwitched": "{tier} rate list chalu",
+  "receipt.paidVia": "Kisne diya",
+  "receipt.tier": "Rate",
 };
 
 export const dictionaries: Record<Lang, Record<TKey, string>> = { en, hi, hinglish };
